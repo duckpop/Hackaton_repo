@@ -16,7 +16,7 @@ NER_MODEL = os.environ.get("NER_MODEL", "gliner-ner")
 LLM_MODEL = os.environ.get("LLM_MODEL", "qwen4-5")
 STT_MODEL = os.environ.get("STT_MODEL", "whisper")
 TTS_MODEL = os.environ.get("TTS_MODEL", "omnivoice")
-TTS_VOICE = os.environ.get("TTS_VOICE", "alloy")
+TTS_VOICE = os.environ.get("TTS_VOICE", "")  # must be an empty string: any voice name makes OmniVoice return no audio
 TTS_STYLE = os.environ.get("TTS_STYLE", "female, middle-aged, moderate pitch")
 
 _client = httpx.Client(timeout=httpx.Timeout(60.0, connect=10.0))
@@ -114,7 +114,8 @@ def speak(text: str) -> bytes | None:
         return None
     try:
         # OmniVoice reads the language from the text itself (Macedonian Cyrillic); "instructions" designs
-        # the voice (gender, age, pitch, style, accent), "voice" is required by the OpenAI-style API.
+        # the voice (gender, age, pitch, style, accent). "voice" must be sent, and empty: with a name in it the
+        # backend returns empty audio.
         r = _client.post(f"{BASE}/audio/speech", timeout=30, headers={"Authorization": f"Bearer {KEY}"},
                          json={"model": TTS_MODEL, "input": text, "voice": TTS_VOICE, "instructions": TTS_STYLE,
                                "response_format": "mp3"})

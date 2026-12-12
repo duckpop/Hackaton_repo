@@ -19,6 +19,8 @@ _lock = threading.Lock()
 _last_call = 0.0
 _cache: dict[tuple, list[dict] | None] = {}
 
+_NOT_LANDMARK = {"highway", "boundary", "railway"}
+
 # Points that only name a stop or a road near the landmark; used only when nothing better is found.
 _WEAK = {("highway", "bus_stop"), ("public_transport", "platform"), ("public_transport", "stop_position"),
          ("highway", "residential"), ("highway", "service")}
@@ -66,6 +68,33 @@ def _matches(query: str, result: dict) -> bool:
     return all(any(t.startswith(w[: max(3, min(5, len(w) - 1))]) for t in name) for w in words)
 
 
+# What kind of OSM object a type word asks for. Used when only the proper name is searched ("Гоце Делчев"
+# for "студентски дом Гоце Делчев"), so a school or square of the same name is not taken for a dorm.
+_TYPE_HINTS = {
+    "dom": {"dormitory", "university", "college", "residential", "apartments"},
+    "studentsk": {"dormitory", "university", "college", "residential", "apartments"},
+    "crkv": {"place_of_worship", "church", "cathedral", "chapel", "monastery"},
+    "dzami": {"place_of_worship", "mosque"},
+    "ucilis": {"school", "kindergarten"}, "skol": {"school", "kindergarten"},
+    "fakultet": {"university", "college"},
+    "bolnic": {"hospital", "clinic"}, "ambulant": {"clinic", "doctors", "hospital"},
+    "park": {"park", "garden", "recreation_ground"},
+    "spomenik": {"memorial", "monument", "artwork", "statue"},
+    "stanic": {"bus_station", "station", "train_station", "halt"},
+    "trgovsk": {"mall", "supermarket", "department_store", "marketplace"},
+    "market": {"supermarket", "convenience", "mall"}, "prodavnic": {"supermarket", "convenience", "mall"},
+}
+
+
+def _wanted_types(name: str) -> set[str]:
+    out: set[str] = set()
+    for w in geo.skeleton(name).split():
+        for stem, types in _TYPE_HINTS.items():
+            if w.startswith(stem):
+                out |= types
+    return out
+
+
 def _town_box(muns: set[str]) -> tuple | None:
     boxes = [geo.MUNICIPALITIES[m]["bbox"] for m in muns if m in geo.MUNICIPALITIES]
     if not boxes:
@@ -88,7 +117,12 @@ def find_landmark(name: str, town: str | None, near: tuple | None) -> dict | Non
         res = _search(q, box)
         if not res:
             continue
-        named = [r for r in res if _matches(name, r)]
+        # A street or area of the same name is not the landmark ("Гоце Делчев" the street or the
+        # neighbourhood, for "студентски дом Гоце Делчев"); the street finder handles streets.
+        wanted = _wanted_types(name) if q != name.strip() else set()
+        named = [r for r in res if _matches(name, r) and r.get("category") not in _NOT_LANDMARK
+                 and not (q != name.strip() and r.get("category") == "place")
+                 and (not wanted or r.get("type") in wanted)]
         if not named:
             continue
         strong = [r for r in named if (r.get("category"), r.get("type")) not in _WEAK] or named

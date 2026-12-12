@@ -295,13 +295,20 @@ def resolve_location(text: str, place_phrases: list[str], pin: tuple | None, sou
     near = pin or citizen["home"]
     # A town the model read ("во Битола") goes first; a place name that is only part of a landmark's name
     # ("споменикот на Гоце Делчев") is not a place.
-    place = geo.place_in_text(ex["place"], [ex["place"]], near=near) if ex.get("place") else None
+    lm_key = f" {geo.skeleton(ex['landmark'])} " if ex.get("landmark") else ""
+    in_landmark = lambda name: bool(lm_key) and f" {geo.skeleton(name)} " in lm_key  # noqa: E731
+    if lm_key:  # GLiNER often tags "Гоце Делчев" of "студентски дом Гоце Делчев" as a place
+        place_phrases = [ph for ph in place_phrases if not in_landmark(ph)]
+    place = geo.place_in_text(ex["place"], [ex["place"]], near=near) \
+        if ex.get("place") and not in_landmark(ex["place"]) else None
     if not place:
-        place = geo.place_in_text(text, place_phrases, near=near)
-        if place and ex.get("landmark") and place["kind"] == "settlement" \
-                and geo.skeleton(place["name"]) in geo.skeleton(ex["landmark"]):
-            place = geo.place_in_text("", place_phrases, near=near) or (
-                geo.place_in_text(text.replace(place["name"], " "), place_phrases, near=near))
+        rest = text
+        place = geo.place_in_text(rest, place_phrases, near=near)
+        for _ in range(3):  # a place that is only part of the landmark's name (any kind) is not the place
+            if not (place and in_landmark(place["name"])):
+                break
+            rest = re.sub(re.escape(place["name"]), " ", rest, flags=re.I)
+            place = geo.place_in_text(rest, place_phrases, near=near)
     text_mun = place["municipality"] if place else None
     town = "centar" if not text_mun and geo.names_skopje(text) else None  # "во Скопје" points streets at Skopje
     hints = [m for m in (text_mun, town, pin_mun, citizen["municipality"]) if m]

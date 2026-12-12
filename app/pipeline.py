@@ -2,7 +2,7 @@
 import json
 import math
 import re
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 import db
 import geo
@@ -125,7 +125,18 @@ def institution_for(category: str, municipality: str | None) -> str | None:
 # ---- Grouping and priority ----------------------------------------------------
 
 # Text-only locations are just the municipality centre, so they need a closer meaning to merge.
-MERGE_SIM, MERGE_SIM_TEXT_LOCATION, MERGE_KM, MERGE_HOURS = 0.55, 0.70, 1.5, 48
+# Similarity is measured on the text without its street, place and house number (location is compared
+# separately, by distance): different problems on one street score ~0.43, the same problem in other
+# words 0.63-0.95.
+MERGE_SIM, MERGE_SIM_TEXT_LOCATION, MERGE_KM, MERGE_HOURS = 0.60, 0.70, 1.5, 48
+
+
+def without_location(text: str, names: list[str]) -> str:
+    """The text minus the place words, so "light out on X street" and "pothole on X street" do not look alike."""
+    stems = {k[: max(3, len(k) - 2)] for n in names if n for w in n.split() if len(k := geo.skeleton(w)) >= 3}
+    words = [w for w in text.split()
+             if not re.fullmatch(r"\d+\w?[,.]?", w) and not any(geo.skeleton(w).startswith(st) for st in stems)]
+    return " ".join(words) or text
 
 
 def _hours_since(ts: str, ref: datetime) -> float:
@@ -133,7 +144,7 @@ def _hours_since(ts: str, ref: datetime) -> float:
 
 
 def find_incident(intent: str, lat: float, lon: float, vec, at: datetime,
-                  precise: bool = True) -> tuple[int | None, dict]:
+                  precise: bool = True, on_street: bool = False) -> tuple[int | None, dict]:
     """Best open incident of the same type that is close in meaning, distance and time."""
     best, best_info = None, {}
     for inc in db.q("SELECT * FROM incidents WHERE intent=? AND status!='resolved'", (intent,)):
@@ -146,7 +157,9 @@ def find_incident(intent: str, lat: float, lon: float, vec, at: datetime,
             for r in db.q("SELECT embedding FROM items WHERE incident_id=? AND embedding IS NOT NULL", (inc["id"],)):
                 sims.append(_cos(vec, json.loads(r["embedding"])))
         sim = max(sims) if sims else None
-        if sim is not None and sim < (MERGE_SIM if precise else MERGE_SIM_TEXT_LOCATION):
+        # Two reports placed on the same named street (same point) match in location as well as pinned ones.
+        same_street = on_street and km < 0.05
+        if sim is not None and sim < (MERGE_SIM if precise or same_street else MERGE_SIM_TEXT_LOCATION):
             continue
         if sim is None and (km > 0.5 or not precise):  # no embeddings: only merge very close pinned reports
             continue
@@ -186,6 +199,51 @@ def priority(incident: dict, at: datetime | None = None) -> dict:
 
 class SubmitError(Exception):
     pass
+
+
+# ---- Anti-spam: one account cannot report the same thing again and again ----------
+RATE_LIMITS = [(10 / 60, 5), (24, 30)]  # (hours, max messages): 5 per 10 minutes, 30 per day
+OWN_REPEAT_SIM, OWN_REPEAT_HOURS = 0.80, 48  # same citizen, same type, this similar, this recent
+SENSITIVE_REPEAT_SIM, SENSITIVE_REPEAT_HOURS = 0.85, 1
+
+
+def _check_rate(citizen_id: str, at: datetime):
+    for hours, limit in RATE_LIMITS:
+        since = (at - timedelta(hours=hours)).isoformat(timespec="seconds")
+        n = db.one("SELECT COUNT(*) n FROM submissions WHERE citizen_id=? AND created_at>=?", (citizen_id, since))["n"]
+        if n >= limit:
+            raise SubmitError("Испративте премногу пораки за кратко време. Ако проблемот е итен, јавете се на 112; "
+                              "инаку обидете се повторно подоцна." if hours < 1 else
+                              "Го достигнавте дневниот број пораки за оваа сметка. Обидете се повторно утре.")
+
+
+def _own_repeat(citizen_id: str, intent: dict, vec, at: datetime, incident_id: int | None) -> int | None:
+    """The citizen's own earlier item this message repeats, or None. An issue repeats when the citizen is
+    already among the reporters of the incident it would join, or reported the same type with very
+    similar words recently (even with another pin). A personal document repeats while the earlier
+    request is still open."""
+    if intent["kind"] == "document":
+        if intent["mode"] != "personal":
+            return None  # general forms are answered instantly: asking twice harms no one
+        r = db.one("SELECT id FROM items WHERE citizen_id=? AND intent=? AND status IN ('sent','in_review','needs_info')",
+                   (citizen_id, intent["id"]))
+        return r["id"] if r else None
+    if incident_id:
+        r = db.one("SELECT id FROM items WHERE citizen_id=? AND incident_id=?", (citizen_id, incident_id))
+        if r:
+            return r["id"]
+    if not vec:
+        return None
+    sensitive = intent.get("sensitive")
+    hours = SENSITIVE_REPEAT_HOURS if sensitive else OWN_REPEAT_HOURS
+    need = SENSITIVE_REPEAT_SIM if sensitive else OWN_REPEAT_SIM
+    since = (at - timedelta(hours=hours)).isoformat(timespec="seconds")
+    for r in db.q("SELECT i.id, i.embedding FROM items i JOIN incidents n ON n.id=i.incident_id WHERE i.citizen_id=? "
+                  "AND i.intent=? AND i.created_at>=? AND n.status!='resolved' AND i.embedding IS NOT NULL",
+                  (citizen_id, intent["id"], since)):
+        if _cos(vec, json.loads(r["embedding"])) >= need:
+            return r["id"]
+    return None
 
 
 def resolve_location(text: str, place_phrases: list[str], pin: tuple | None, source: str | None,
@@ -253,22 +311,41 @@ def submit(citizen_id: str, text: str, lat: float | None, lon: float | None, sou
         raise SubmitError("Скриената пријава е за проблеми без одговор. За документ испратете обично барање, "
                           "бидејќи одговорот стигнува во вашата листа.")
 
+    if forced is None:
+        _check_rate(citizen_id, at)
+
+    names = place_phrases + [loc["street"], loc["place"], geo.MUNICIPALITIES[municipality]["name"]]
+    vecs = mc.embed([without_location(f"{i['summary']}. {text}", names) for i in items]) or [None] * len(items)
+    # Which incident each issue would join, and whether this citizen already reported it.
+    plan, duplicates = [], []
+    for it, vec in zip(items, vecs):
+        intent = INTENT_BY_ID[it["intent"]]
+        incident_id, grouping = None, None
+        if intent["kind"] == "issue" and not intent.get("sensitive"):  # sensitive reports are never merged
+            incident_id, grouping = find_incident(intent["id"], lat, lon, vec, at, precise=precise,
+                                                  on_street=loc_source in ("street", "address"))
+        earlier = _own_repeat(citizen_id, intent, vec, at, incident_id) if forced is None else None
+        if earlier:
+            duplicates.append({"intent": intent["id"], "title": intent["title"], "item_id": earlier,
+                               "kind": intent["kind"]})
+        else:
+            plan.append((it, vec, incident_id, grouping))
+    if not plan:
+        return {"items": [], "duplicates": duplicates, "method": method, "hidden": hidden,
+                "message": "Ова веќе го имате пријавено, па не е испратено повторно. "
+                           "Повторените пријави од иста сметка не го зголемуваат приоритетот."}
+
     sub_id = db.ex("INSERT INTO submissions(citizen_id,text,lat,lon,location_source,municipality,entities,method,created_at)"
                    " VALUES(?,?,?,?,?,?,?,?,?)",
                    (citizen_id, text, lat, lon, loc_source, municipality, db.dumps(entities), method, ts))
 
-    vecs = mc.embed([f"{i['summary']}. {text}" for i in items]) or [None] * len(items)
     results = []
-    for it, vec in zip(items, vecs):
+    for it, vec, incident_id, grouping in plan:
         intent = INTENT_BY_ID[it["intent"]]
         kind, category = intent["kind"], intent["category"]
         inst = institution_for(category, municipality)
-        incident_id, grouping = None, None
         if kind == "issue":
             status = "received"
-            # Sensitive reports are never merged: each case stands on its own.
-            incident_id, grouping = (None, None) if intent.get("sensitive") else \
-                find_incident(intent["id"], lat, lon, vec, at, precise=precise)
             if incident_id:
                 db.ex("UPDATE incidents SET last_report_at=?, updated_at=? WHERE id=?", (ts, ts, incident_id))
             else:
@@ -291,8 +368,9 @@ def submit(citizen_id: str, text: str, lat: float | None, lon: float | None, sou
                         "grouping": grouping})
     if hidden:  # tell the citizen only that it was sent: nothing about it is kept on their side
         return {"hidden": True, "items": [{"item_id": r["item_id"]} for r in results], "method": method,
+                "duplicates": duplicates,
                 "sensitive": any(INTENT_BY_ID[r["intent"]].get("sensitive") for r in results)}
-    return {"submission_id": sub_id, "items": results, "method": method, "entities": entities,
+    return {"submission_id": sub_id, "items": results, "duplicates": duplicates, "method": method, "entities": entities,
             "sensitive": any(INTENT_BY_ID[r["intent"]].get("sensitive") for r in results),
             "municipality": municipality, "municipality_name": geo.MUNICIPALITIES[municipality]["name"],
             "location_source": loc_source, "street": loc["street"], "house_number": loc["number"],

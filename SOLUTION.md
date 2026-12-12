@@ -1,7 +1,7 @@
 # Шалтер: one front door for citizen issues and document requests
 
 ## 1. Idea
-Citizens today must know which institution handles what, and apply on each portal one by one. Шалтер is one text box: the citizen writes the problem or request in their own words (Macedonian, Cyrillic or Latin), and the system works out what it is, where it is, and which institution is responsible, then routes it and tracks the answer.
+Citizens today must know which institution handles what. Шалтер is one text box: the citizen writes the problem or request in their own words (Macedonian, Cyrillic or Latin), and the system works out what it is, where it is, and which institution is responsible, then routes it and tracks the answer.
 
 ## 2. Goal
 A working pilot for all 80 municipalities of North Macedonia with 4 kinds of institution (water utilities, electricity distributor, municipalities, МВР):
@@ -26,7 +26,7 @@ FastAPI + SQLite, plain HTML/JS with Leaflet, one Docker Compose service on Repo
 3. Find the location, in this order: an address or street named in the text, a settlement or municipality named in the text, the map pin, then the address on the citizen's account. The map shows it while typing: an address as an exact pin, a street along its whole length.
 4. Look up the municipality from the point.
 5. Route to the responsible institution.
-6. For issues, merge with an open incident when meaning (embedding similarity ≥ 0.55), distance (≤ 1.5 km) and time (≤ 48 h) all match.
+6. For issues, merge with an open incident when meaning (similarity ≥ 0.60, place words removed), distance (≤ 1.5 km) and time (≤ 48 h) all match. One account cannot repeat its own report or open request; limit 5 messages per 10 minutes.
 7. Priority is the number of distinct citizens reporting the same problem. Thirty messages become one entry whose priority was raised thirty times (2 = medium, 5 = high, 10 = critical).
 
 **Two windows:**
@@ -46,7 +46,7 @@ FastAPI + SQLite, plain HTML/JS with Leaflet, one Docker Compose service on Repo
 - Each priority comes with an explanation, and every report shows which method classified it.
 
 ## 6. Link
-https://team29--ajhak.reporun.finki.net.mk/ (citizens) · https://team29--ajhak.reporun.finki.net.mk/institucija (institutions). Demo login: pick a citizen or an institution from the dropdown, no password.
+https://team29--ajhak.reporun.finki.net.mk/ (citizens) · https://team29--ajhak.reporun.finki.net.mk/institucija (institutions). Demo login: pick an account from the dropdown.
 
 ## 7. Next steps
 - Pre-filled forms.

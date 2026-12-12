@@ -49,6 +49,13 @@ $("send").onclick = async () => {
     const body = { text, hidden: $("hidden").checked };
     if (pin) { const p = pin.getLatLng(); Object.assign(body, { lat: p.lat, lon: p.lng, location_source: pinSource }); }
     const r = await api("/api/submit", { method: "POST", body: JSON.stringify(body) });
+    const dups = r.duplicates || [];
+    if (!r.items.length && dups.length) {  // everything in it was already reported from this account
+      showBanner("Веќе пријавено · не е испратено повторно", dups.map((d) => d.title).join(", "), "warn");
+      $("result").innerHTML = `<div class="entry">${esc(r.message)}</div>`;
+      if (!r.hidden) { lastKey = null; await loadItems(); }
+      return;
+    }
     if (r.hidden) {
       $("text").value = ""; $("hidden").checked = false; $("emergency").hidden = !r.sensitive;
       $("result").innerHTML = `<div class="entry">Пријавата е испратена до надлежната институција. Не се чува во вашата листа и нема да добиете одговор.</div>`;
@@ -63,7 +70,8 @@ $("send").onclick = async () => {
       const to = [...new Set(r.items.map((x) => byId[x.item_id] && byId[x.item_id].institution).filter(Boolean))];
       const merged = r.items.some((x) => x.grouped_with_existing);
       showBanner(r.items.length === 1 ? "✓ Пријавата е испратена" : `✓ Испратени се ${r.items.length} барања`,
-        (to.length ? "до: " + to.join(", ") : "") + (merged ? " · споено со постоечка пријава" : ""), "ok");
+        (to.length ? "до: " + to.join(", ") : "") + (merged ? " · споено со постоечка пријава" : "") +
+        (dups.length ? ` · веќе пријавено, не е повторено: ${dups.map((d) => d.title).join(", ")}` : ""), "ok");
     } else showBanner("Не е испратено", r.message || "Не разбравме што пријавувате. Опишете го попрецизно.", "warn");
     if (r.sensitive) $("emergency").hidden = false;
     if (r.lat && r.items.length) { preview.clearLayers(); $("locinfo").textContent = ""; drawLocation(r, placed, true); }
@@ -157,7 +165,8 @@ function renderResult(r) {
       return `<div class="entry"><div class="head"><h3>${esc(it.title)}</h3><span class="pill ${it.status}">${esc(it.status_label)}</span></div>
       <div class="meta muted">→ ${esc(it.institution)}${it.municipality ? " · " + esc(it.municipality) : ""}</div>
       ${x.grouped_with_existing ? `<div class="meta muted">Споено со постоечка пријава (${it.incident.reports} граѓани го пријавиле истиот проблем)</div>` : ""}
-      ${it.template_url ? `<div class="meta"><a href="${it.template_url}" target="_blank">Отвори образец и упатство →</a></div>` : ""}</div>`; }).join("")}</div>`;
+      ${it.template_url ? `<div class="meta"><a href="${it.template_url}" target="_blank">Отвори образец и упатство →</a></div>` : ""}</div>`; }).join("")}</div>
+    ${(r.duplicates || []).map((d) => `<div class="entry muted">«${esc(d.title)}»: веќе го имате пријавено, не е испратено повторно.</div>`).join("")}`;
 }
 
 async function loadItems() {
@@ -192,10 +201,30 @@ async function sendReply(id) {
 // ---- Voice input: record in the browser, transcribe with Whisper on the server ----
 let rec = null, recChunks = [], recTimer = null, recStart = 0;
 const MAX_REC_S = 90;
+const MIC_ICONS = {
+  idle: `<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21M8.5 21h7"/></svg>`,
+  rec: `<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2.5" class="fill"/></svg>`,
+  busy: `<svg viewBox="0 0 24 24" aria-hidden="true" class="spin"><path d="M12 3a9 9 0 1 0 9 9"/></svg>`,
+};
+let micLevel = null;  // animation frame that drives the sound-level ring while recording
+function watchLevel(stream) {
+  const ctx = new (window.AudioContext || window.webkitAudioContext)(), an = ctx.createAnalyser();
+  ctx.createMediaStreamSource(stream).connect(an); an.fftSize = 512;
+  const buf = new Uint8Array(an.fftSize);
+  const tick = () => {
+    an.getByteTimeDomainData(buf);
+    let peak = 0; for (const v of buf) peak = Math.max(peak, Math.abs(v - 128));
+    $("mic").style.setProperty("--level", Math.min(1, peak / 50).toFixed(2));
+    micLevel = requestAnimationFrame(tick);
+  };
+  tick();
+  return () => { cancelAnimationFrame(micLevel); ctx.close(); $("mic").style.setProperty("--level", 0); };
+}
 function micState(state, info) {
   const b = $("mic");
   b.classList.toggle("recording", state === "rec"); b.classList.toggle("busy", state === "busy");
-  b.textContent = state === "rec" ? "■" : state === "busy" ? "…" : "🎤";
+  b.innerHTML = MIC_ICONS[state === "rec" ? "rec" : state === "busy" ? "busy" : "idle"];
+  b.setAttribute("aria-label", state === "rec" ? "Запри снимање" : "Снимај глас");
   b.disabled = state === "busy";
   b.title = state === "rec" ? "Запри го снимањето" : "Зборувајте наместо да пишувате";
   $("micinfo").textContent = info || "";
@@ -207,10 +236,11 @@ async function startRec() {
   catch (e) { return micState("idle", "Нема пристап до микрофонот. Дозволете го во прелистувачот."); }
   const type = ["audio/webm;codecs=opus", "audio/webm", "audio/ogg;codecs=opus", "audio/mp4"].find((t) => MediaRecorder.isTypeSupported(t)) || "";
   rec = new MediaRecorder(stream, type ? { mimeType: type } : undefined);
+  const stopLevel = watchLevel(stream);
   recChunks = [];
   rec.ondataavailable = (e) => e.data.size && recChunks.push(e.data);
   rec.onstop = async () => {
-    stream.getTracks().forEach((t) => t.stop()); clearInterval(recTimer);
+    stream.getTracks().forEach((t) => t.stop()); clearInterval(recTimer); stopLevel();
     const blob = new Blob(recChunks, { type: rec.mimeType || "audio/webm" }); rec = null;
     micState("busy", "Се препознава говорот…");
     try {
@@ -224,14 +254,15 @@ async function startRec() {
     } catch (e) { micState("idle", e.message); }
   };
   rec.start(); recStart = Date.now();
-  micState("rec", "Се снима… 0 s (притиснете ■ за крај)");
+  micState("rec", "Се снима… 0 s (притиснете повторно за крај)");
   recTimer = setInterval(() => {
     const s = Math.round((Date.now() - recStart) / 1000);
     if (s >= MAX_REC_S) return rec && rec.stop();
-    $("micinfo").textContent = `Се снима… ${s} s (притиснете ■ за крај)`;
+    $("micinfo").textContent = `Се снима… ${s} s (притиснете повторно за крај)`;
   }, 500);
 }
 $("mic").onclick = () => (rec ? rec.stop() : startRec());
+micState("idle");
 
 loadAccounts();
 setInterval(loadItems, 8000);

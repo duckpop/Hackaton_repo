@@ -70,7 +70,39 @@ function drawMarkers() {
 }
 const scrollToOpen = () => setTimeout(() => document.querySelector(".entry.open")?.scrollIntoView({ behavior: "smooth", block: "center" }), 30);
 
+// Sorting and filtering, remembered per browser.
+const SORTS = {
+  issues: [["priority", "Највисок приоритет"], ["oldest", "Најстари прво"], ["newest", "Најнови прво"]],
+  requests: [["oldest", "Најстари прво"], ["newest", "Најнови прво"]],
+};
+const view = JSON.parse(localStorage.getItem("inst-view") || "{}");
+view.issues ||= "priority"; view.requests ||= "oldest"; view.show ||= "open";
+const saveView = () => localStorage.setItem("inst-view", JSON.stringify(view));
+const time = (iso) => new Date(iso).getTime();
+const isClosed = (x) => ["resolved", "done", "rejected", "instant"].includes(x.status);
+function sortTools() {
+  const t = me && me.kind === "mvr" && tab === "requests" ? null : tab;
+  document.querySelector(".toolbar").hidden = !t;
+  if (!t) return;
+  $("sort").innerHTML = SORTS[t].map(([v, l]) => `<option value="${v}">${l}</option>`).join("");
+  $("sort").value = view[t]; $("show").value = view.show;
+}
+$("sort").onchange = (e) => { view[tab] = e.target.value; saveView(); render(); };
+$("show").onchange = (e) => { view.show = e.target.value; saveView(); render(); };
+function arrange(list, kind) {
+  const shown = list.filter((x) => view.show === "all" || (view.show === "open" ? !isClosed(x) : isClosed(x)));
+  const by = view[kind];
+  const key = kind === "issues" && by === "priority"
+    ? (a, b) => b.priority.score - a.priority.score || time(a.created_at) - time(b.created_at)  // ties: waiting longest first
+    : by === "oldest" ? (a, b) => time(a.created_at) - time(b.created_at) : (a, b) => time(b.created_at) - time(a.created_at);
+  // The institution's own cases first; view-only ones (e.g. water for a municipality) after them.
+  shown.sort((a, b) => (kind === "issues" ? (b.can_act - a.can_act) : 0) || key(a, b));
+  $("shown").textContent = `${shown.length} од ${list.length}`;
+  return shown;
+}
+
 function render() {
+  sortTools();
   $("tab-issues").classList.toggle("active", tab === "issues");
   $("tab-requests").classList.toggle("active", tab === "requests");
   if (me.kind === "mvr" && tab === "requests") return renderMvr();
@@ -79,11 +111,13 @@ function render() {
 
 function renderIssues() {
   if (!incidents.length) return `<div class="empty">Нема пријавени проблеми.</div>`;
-  return incidents.map((i) => {
+  const list = arrange(incidents, "issues");
+  if (!list.length) return `<div class="empty">Нема проблеми за овој приказ.</div>`;
+  return list.map((i) => {
     const open = openId === i.id, resolved = i.status === "resolved";
     return `<div class="entry clickable ${open ? "open" : ""} ${i.can_act ? "" : "viewonly"}" onclick="toggle(event, ${i.id})">
       <div class="head"><div><h3>${esc(i.title)}</h3>
-        <div class="meta muted">${esc(i.type)} · ${esc(i.municipality)} · ${i.priority.reports} ${i.priority.reports === 1 ? "граѓанин" : "граѓани"} · ${when(i.last_report_at)}</div></div>
+        <div class="meta muted">${esc(i.type)} · ${esc(i.municipality)} · ${i.priority.reports} ${i.priority.reports === 1 ? "граѓанин" : "граѓани"} · прва пријава ${when(i.created_at)}${i.priority.reports > 1 ? ` · последна ${when(i.last_report_at)}` : ""}</div></div>
         <div class="row">${resolved ? "" : `<span class="prio ${i.priority.level}" title="${esc(i.priority.why)}">${esc(i.priority.label)} · ×${i.priority.reports}</span>`}<span class="pill ${i.status}">${esc(i.status_label)}</span></div></div>
       ${i.can_act ? "" : `<div class="meta"><span class="chip">Само преглед · надлежно: ${esc(i.responsible)}</span></div>`}
       ${i.reports.some((r) => r.hidden) ? `<div class="meta"><span class="chip">🔒 ${i.reports.every((r) => r.hidden) ? "Скриена пријава" : "Вклучува скриени пријави"} · граѓанинот не очекува одговор, не го контактирајте преку апликацијата</span></div>` : ""}
@@ -103,7 +137,9 @@ function renderIssues() {
 
 function renderRequests() {
   if (!requests.length) return `<div class="empty">Нема барања за документи.</div>`;
-  return requests.map((r) => {
+  const list = arrange(requests, "requests");
+  if (!list.length) return `<div class="empty">Нема барања за овој приказ.</div>`;
+  return list.map((r) => {
     const open = openId === "r" + r.id, closed = ["done", "rejected"].includes(r.status);
     return `<div class="entry clickable ${open ? "open" : ""}" onclick="toggle(event, 'r${r.id}')">
       <div class="head"><div><h3>${esc(r.title)}</h3>

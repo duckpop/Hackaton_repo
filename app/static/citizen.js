@@ -259,11 +259,39 @@ function beep(freq = 880, ms = 180, times = 1) {
   }
   return new Promise((r) => setTimeout(r, (t - ctx.currentTime) * 1000 + 30));
 }
+// Browser voice when OmniVoice is unavailable. Few systems have a Macedonian voice (Edge's online
+// "Macedonian (North Macedonia)" voices do), so the closest language that is installed reads the text,
+// spelled the way that language would say the Macedonian sounds. Russian only as the last resort: its
+// vowel reduction and soft "е" are what makes it sound Russian.
+const VOICE_ORDER = ["mk", "sr", "bg", "hr", "bs", "sh", "sl", "cs", "sk", "pl", "ru"];
+const LATIN = { а: "a", б: "b", в: "v", г: "g", д: "d", ѓ: "đ", е: "e", ж: "ž", з: "z", ѕ: "dz", и: "i", ј: "j", к: "k",
+  л: "l", љ: "lj", м: "m", н: "n", њ: "nj", о: "o", п: "p", р: "r", с: "s", т: "t", ќ: "ć", у: "u", ф: "f", х: "h",
+  ц: "c", ч: "č", џ: "dž", ш: "š" };
+const SPELL = {
+  mk: {},
+  sr: { ѓ: "ђ", ќ: "ћ", ѕ: "дз" },
+  bg: { ѓ: "гь", ќ: "кь", ѕ: "дз", џ: "дж", љ: "ль", њ: "нь", ј: "й" },
+  ru: { ѓ: "гь", ќ: "кь", ѕ: "дз", џ: "дж", љ: "ль", њ: "нь", ј: "й", е: "э" },
+  hr: LATIN, bs: LATIN, sh: LATIN,
+  sl: { ...LATIN, ѓ: "dž", ќ: "č" },
+  cs: { ...LATIN, ѓ: "dž", ќ: "č", њ: "ň" },
+  sk: { ...LATIN, ѓ: "dž", ќ: "č", њ: "ň", љ: "ľ" },
+  pl: { ...LATIN, в: "w", ѓ: "dź", ж: "ż", љ: "l", њ: "ń", ч: "cz", џ: "dż", ш: "sz" },
+};
+function spellFor(lang, text) {
+  const map = SPELL[lang] || {};
+  return [...text].map((ch) => {
+    const low = ch.toLowerCase(), out = map[low];
+    if (out === undefined) return ch;
+    return ch === low ? out : out.charAt(0).toUpperCase() + out.slice(1);
+  }).join("");
+}
 function pickVoice() {
-  const vs = speechSynthesis.getVoices();
-  for (const lang of ["mk", "sr", "bg", "ru", "hr", "bs"]) {  // Macedonian first, then voices that read Cyrillic
-    const v = vs.find((x) => x.lang.toLowerCase().startsWith(lang));
-    if (v) return v;
+  const vs = window.speechSynthesis ? speechSynthesis.getVoices() : [];
+  const nice = (v) => (/natural|online|google|neural/i.test(v.name) ? 0 : 1);  // better-sounding voices first
+  for (const lang of VOICE_ORDER) {
+    const found = vs.filter((x) => x.lang.toLowerCase().replace("_", "-").split("-")[0] === lang).sort((a, b) => nice(a) - nice(b));
+    if (found.length) return { voice: found[0], lang };
   }
   return null;
 }
@@ -282,8 +310,9 @@ async function speak(text) {
   } catch (e) { /* fall back below */ }
   if (!window.speechSynthesis) return;
   return new Promise((r) => {
-    const u = new SpeechSynthesisUtterance(text), v = pickVoice();
-    u.lang = v ? v.lang : "mk-MK"; if (v) u.voice = v; u.rate = 0.95;
+    const pick = pickVoice();
+    const u = new SpeechSynthesisUtterance(pick ? spellFor(pick.lang, text) : text);
+    u.lang = pick ? pick.voice.lang : "mk-MK"; if (pick) u.voice = pick.voice; u.rate = 0.95;
     u.onend = r; u.onerror = r; speechSynthesis.speak(u);
   });
 }

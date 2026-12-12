@@ -51,19 +51,36 @@ $("send").onclick = async () => {
     if (r.hidden) {
       $("text").value = ""; $("hidden").checked = false; $("emergency").hidden = !r.sensitive;
       $("result").innerHTML = `<div class="entry">Пријавата е испратена до надлежната институција. Не се чува во вашата листа и нема да добиете одговор.</div>`;
+      showBanner("✓ Скриената пријава е испратена", "до надлежната институција. Не се чува во вашата листа.", "ok");
       setTimeout(() => { $("result").innerHTML = ""; }, 15000);
       return;
     }
     await loadItems();
     renderResult(r);
+    if (r.items.length) {
+      const byId = Object.fromEntries(lastItems.map((i) => [i.id, i]));
+      const to = [...new Set(r.items.map((x) => byId[x.item_id] && byId[x.item_id].institution).filter(Boolean))];
+      const merged = r.items.some((x) => x.grouped_with_existing);
+      showBanner(r.items.length === 1 ? "✓ Пријавата е испратена" : `✓ Испратени се ${r.items.length} барања`,
+        (to.length ? "до: " + to.join(", ") : "") + (merged ? " · споено со постоечка пријава" : ""), "ok");
+    } else showBanner("Не е испратено", r.message || "Не разбравме што пријавувате. Опишете го попрецизно.", "warn");
     if (r.sensitive) $("emergency").hidden = false;
     if (r.lat && r.items.length) { placed && map.removeLayer(placed); placed = L.circleMarker([r.lat, r.lon], { radius: 9, color: "#b3261e" }).addTo(map).bindTooltip("Тука е заведено").openTooltip(); }
     if (r.items.length) $("text").value = "";
-  } catch (e) { $("error").textContent = e.message; }
+  } catch (e) { $("error").textContent = e.message; showBanner("Не е испратено", e.message, "err"); }
   finally { $("send").disabled = false; $("send").textContent = "Испрати"; }
 };
 
-let lastItems = [], lastKey = null;
+let lastItems = [], lastKey = null, bannerTimer = null;
+function showBanner(title, detail, kind) {
+  let b = $("banner");
+  if (!b) { b = document.createElement("div"); b.id = "banner"; b.setAttribute("role", "status"); b.setAttribute("aria-live", "polite"); document.body.appendChild(b);
+    b.onclick = () => b.classList.remove("show"); }
+  b.className = "banner " + kind;
+  b.innerHTML = `<b>${esc(title)}</b>${detail ? `<span>${esc(detail)}</span>` : ""}`;
+  void b.offsetWidth; b.classList.add("show");
+  clearTimeout(bannerTimer); bannerTimer = setTimeout(() => b.classList.remove("show"), kind === "ok" ? 7000 : 10000);
+}
 const LOC = { street: "улица од текстот", text: "од текстот", pin: "од пинот", browser: "од пинот", account: "од адресата на сметката" };
 function showProfile(me) {
   $("profile").innerHTML = `Сметка: <b>${esc(me.name)}</b> · ${esc(me.address)}, ${esc(me.municipality)} · ${esc(me.phone)}`;

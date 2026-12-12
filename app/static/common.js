@@ -47,3 +47,37 @@ function askDelete(btn, url) {
   };
   btn.replaceWith(box); yes.focus();
 }
+
+// Pagination: 10, 50 or 100 per page. The page size is remembered per list in this browser.
+const PAGE_SIZES = [10, 50, 100];
+const pagers = {};
+function pager(id) {
+  return pagers[id] ||= { size: PAGE_SIZES.includes(+localStorage.getItem("page-" + id)) ? +localStorage.getItem("page-" + id) : 10,
+    page: 0, rerender: () => {} };
+}
+// Returns this page's slice of the list and the pager bar to put under it.
+function paged(id, list, rerender) {
+  const p = pager(id); p.rerender = rerender;
+  const pages = Math.max(1, Math.ceil(list.length / p.size));
+  p.page = Math.max(0, Math.min(p.page, pages - 1));
+  const from = p.page * p.size, items = list.slice(from, from + p.size);
+  if (!list.length) return { items, html: "" };
+  const html = `<div class="pager">
+    <label>По <select onchange="pageSize('${id}', this.value)">${PAGE_SIZES.map((n) =>
+      `<option value="${n}" ${n === p.size ? "selected" : ""}>${n}</option>`).join("")}</select> на страна</label>
+    <span class="muted">${from + 1}–${from + items.length} од ${list.length}</span>
+    ${pages > 1 ? `<span class="pages">
+      <button class="small" onclick="pageGo('${id}', -1)" ${p.page === 0 ? "disabled" : ""} aria-label="Претходна страна">‹</button>
+      <span>Страна ${p.page + 1} од ${pages}</span>
+      <button class="small" onclick="pageGo('${id}', 1)" ${p.page >= pages - 1 ? "disabled" : ""} aria-label="Следна страна">›</button></span>` : ""}
+  </div>`;
+  return { items, html };
+}
+function pageGo(id, delta) { const p = pager(id); p.page += delta; p.rerender(); pageTop(id); }
+function pageSize(id, size) {
+  const p = pager(id); p.size = +size; p.page = 0; localStorage.setItem("page-" + id, size); p.rerender();
+}
+function pageReset(id) { pager(id).page = 0; }
+// Shows the page holding the item at this index of the (sorted, filtered) list.
+function pageTo(id, index) { if (index >= 0) { const p = pager(id); p.page = Math.floor(index / p.size); } }
+function pageTop(id) { document.querySelector(`[data-pager="${id}"]`)?.scrollIntoView({ behavior: "smooth", block: "start" }); }

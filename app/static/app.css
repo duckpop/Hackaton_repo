@@ -107,7 +107,7 @@ h3 { font-size: 15px; margin: 0; }
 .toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 14px; margin: 0 0 12px; font-size: 13px; }
 .toolbar label { display: flex; align-items: center; gap: 6px; color: var(--muted); }
 .toolbar select { font-size: 13px; padding: 4px 8px; }
-.toolbar #shown { margin-left: auto; }
+.toolbar #shown, .toolbar #myshown { margin-left: auto; }
 
 /* voice account */
 .voice-note { margin-top: 8px; padding: 8px 12px; border-radius: 8px; background: #eef3fb; color: var(--info); font-size: 14px; }
@@ -123,3 +123,11 @@ button.trash:hover { color: var(--accent); background: #fdf0ef; border-color: #f
 .confirm-del { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 6px; font-size: 13px; color: var(--ink);
   background: #fdf0ef; border: 1px solid #f3c9c6; border-radius: 8px; padding: 4px 6px; }
 button.danger { background: var(--accent); color: #fff; border-color: var(--accent); }
+
+/* pagination */
+.pager { display: flex; flex-wrap: wrap; align-items: center; gap: 14px; margin-top: 12px; padding-top: 10px;
+  border-top: 1px solid var(--line, #e3e6ec); font-size: 13px; }
+.pager label { display: flex; align-items: center; gap: 6px; color: var(--muted); }
+.pager select { font-size: 13px; padding: 3px 6px; }
+.pager .pages { margin-left: auto; display: flex; align-items: center; gap: 8px; }
+.pager button[disabled] { opacity: .4; cursor: default; }

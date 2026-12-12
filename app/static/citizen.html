@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Шалтер · Граѓани</title>
 <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
-<link rel="stylesheet" href="/static/app.css?v=14">
+<link rel="stylesheet" href="/static/app.css?v=15">
 </head>
 <body>
 <header class="top">
@@ -48,13 +48,32 @@
   <section>
     <div class="card">
       <div class="row" style="justify-content:space-between"><h2>Мои пријави и барања</h2><span id="refreshed" class="muted"></span></div>
+      <div class="toolbar" id="mytools" hidden>
+        <label>Подреди <select id="mysort">
+          <option value="newest">Најнови прво</option>
+          <option value="oldest">Најстари прво</option>
+          <option value="updated">Последна промена</option>
+          <option value="status">Чекаат на мене, па отворени</option>
+        </select></label>
+        <label>Прикажи <select id="myshow">
+          <option value="all">Сите</option>
+          <option value="open">Отворени</option>
+          <option value="closed">Завршени</option>
+        </select></label>
+        <label>Вид <select id="mykind">
+          <option value="all">Проблеми и барања</option>
+          <option value="issue">Само проблеми</option>
+          <option value="request">Само барања</option>
+        </select></label>
+        <span id="myshown" class="muted"></span>
+      </div>
       <div id="items" class="list"></div>
     </div>
   </section>
 </main>
 <p class="footer-note">Прототип за AJ HACK 2026 · демо податоци · без поврзување со вистински системи на институциите</p>
 <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
-<script src="/static/common.js?v=14"></script>
-<script src="/static/citizen.js?v=14"></script>
+<script src="/static/common.js?v=15"></script>
+<script src="/static/citizen.js?v=15"></script>
 </body>
 </html>

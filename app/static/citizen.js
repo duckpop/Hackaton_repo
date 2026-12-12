@@ -184,10 +184,39 @@ async function loadItems() {
   const key = JSON.stringify(fresh);
   if (key === lastKey && lastItems.length) return; // nothing changed: do not redraw
   lastKey = key; lastItems = fresh;
-  if (!lastItems.length) { $("items").innerHTML = `<div class="empty">Сè уште немате пријави или барања.</div>`; return; }
   const open = new Set([...document.querySelectorAll("#items textarea")].filter((t) => t.value).map((t) => t.dataset.id));
   if (open.size) return; // do not wipe a reply being typed
-  $("items").innerHTML = lastItems.map((it) => `
+  renderItems();
+}
+
+// Sorting and filtering of the citizen's own list, remembered in this browser.
+const myView = Object.assign({ sort: "newest", show: "all", kind: "all" }, JSON.parse(localStorage.getItem("my-view") || "{}"));
+const FINISHED = ["resolved", "done", "rejected", "instant"];
+const ts = (iso) => new Date(iso).getTime();
+const lastChange = (it) => Math.max(ts(it.created_at), ...it.timeline.map((m) => ts(m.at)));
+// "status": what waits on the citizen first (a question from the institution), then open ones, then finished.
+const statusRank = (it) => it.status === "needs_info" ? 0 : FINISHED.includes(it.status) ? 2 : 1;
+const MY_SORTS = {
+  newest: (a, b) => ts(b.created_at) - ts(a.created_at),
+  oldest: (a, b) => ts(a.created_at) - ts(b.created_at),
+  updated: (a, b) => lastChange(b) - lastChange(a),
+  status: (a, b) => statusRank(a) - statusRank(b) || lastChange(b) - lastChange(a),
+};
+for (const [id, k] of [["mysort", "sort"], ["myshow", "show"], ["mykind", "kind"]]) {
+  $(id).value = myView[k];
+  $(id).onchange = (e) => { myView[k] = e.target.value; localStorage.setItem("my-view", JSON.stringify(myView)); pageReset("mine"); renderItems(); };
+}
+function renderItems() {
+  $("mytools").hidden = !lastItems.length;
+  if (!lastItems.length) { $("items").innerHTML = `<div class="empty">Сè уште немате пријави или барања.</div>`; return; }
+  const list = lastItems.filter((it) =>
+    (myView.show === "all" || (myView.show === "closed") === FINISHED.includes(it.status)) &&
+    (myView.kind === "all" || (myView.kind === "issue") === (it.kind === "issue")))
+    .sort(MY_SORTS[myView.sort] || MY_SORTS.newest);
+  $("myshown").textContent = `${list.length} од ${lastItems.length}`;
+  if (!list.length) { $("items").innerHTML = `<div class="empty">Нема ништо за овој приказ.</div>`; return; }
+  const pg = paged("mine", list, renderItems);
+  $("items").innerHTML = `<div data-pager="mine"></div>` + pg.items.map((it) => `
     <div class="entry">
       <div class="head"><div><h3>${esc(it.title)}</h3>
         <div class="meta muted">${esc(it.institution)}${it.municipality ? " · " + esc(it.municipality) : ""} · ${when(it.created_at)}</div></div>
@@ -199,7 +228,7 @@ async function loadItems() {
       ${timelineHtml(it.timeline)}
       ${it.status === "needs_info" ? `<div class="actions"><textarea data-id="${it.id}" placeholder="Вашиот одговор до институцијата"></textarea>
         <div class="row end"><button class="primary small" onclick="sendReply(${it.id})">Одговори</button></div></div>` : ""}
-    </div>`).join("");
+    </div>`).join("") + pg.html;
 }
 function afterDelete() { lastKey = null; loadItems(); }
 async function sendReply(id) {

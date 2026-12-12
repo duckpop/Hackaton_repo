@@ -64,10 +64,11 @@ function drawMarkers() {
     const resolved = i.status === "resolved", c = resolved ? "#1e7a4c" : COLORS[i.priority.level];
     L.circleMarker([i.lat, i.lon], { radius: 7 + Math.min(i.priority.reports, 6) * 1.5, color: c, weight: 2,
       fillColor: i.can_act ? c : "#fff", fillOpacity: i.can_act ? 0.75 : 0.9 })
-      .bindTooltip(`${esc(i.title)} · ${esc(i.priority.label)}`).on("click", () => { tab = "issues"; openId = i.id; render(); scrollToOpen(); })
+      .bindTooltip(`${esc(i.title)} · ${esc(i.priority.label)}`).on("click", () => { tab = "issues"; openId = i.id; jumpToOpen = true; render(); scrollToOpen(); })
       .addTo(markers);
   });
 }
+let jumpToOpen = false; // a map click opens the case on whichever page holds it
 const scrollToOpen = () => setTimeout(() => document.querySelector(".entry.open")?.scrollIntoView({ behavior: "smooth", block: "center" }), 30);
 
 // Sorting and filtering, remembered per browser.
@@ -87,8 +88,8 @@ function sortTools() {
   $("sort").innerHTML = SORTS[t].map(([v, l]) => `<option value="${v}">${l}</option>`).join("");
   $("sort").value = view[t]; $("show").value = view.show;
 }
-$("sort").onchange = (e) => { view[tab] = e.target.value; saveView(); render(); };
-$("show").onchange = (e) => { view.show = e.target.value; saveView(); render(); };
+$("sort").onchange = (e) => { view[tab] = e.target.value; saveView(); pageReset(tab); render(); };
+$("show").onchange = (e) => { view.show = e.target.value; saveView(); pageReset("issues"); pageReset("requests"); render(); };
 function arrange(list, kind) {
   const shown = list.filter((x) => view.show === "all" || (view.show === "open" ? !isClosed(x) : isClosed(x)));
   const by = view[kind];
@@ -113,7 +114,9 @@ function renderIssues() {
   if (!incidents.length) return `<div class="empty">Нема пријавени проблеми.</div>`;
   const list = arrange(incidents, "issues");
   if (!list.length) return `<div class="empty">Нема проблеми за овој приказ.</div>`;
-  return list.map((i) => {
+  if (jumpToOpen) { jumpToOpen = false; pageTo("issues", list.findIndex((i) => i.id === openId)); }
+  const pg = paged("issues", list, render);
+  return `<div data-pager="issues"></div>` + pg.items.map((i) => {
     const open = openId === i.id, resolved = i.status === "resolved";
     return `<div class="entry clickable ${open ? "open" : ""} ${i.can_act ? "" : "viewonly"}" onclick="toggle(event, ${i.id})">
       <div class="head"><div><h3>${esc(i.title)}</h3>
@@ -132,14 +135,15 @@ function renderIssues() {
             ${i.status !== "resolved" ? `<button class="small primary" onclick="setIssue(${i.id}, 'resolved')">Означи како решено</button>` : `<button class="small" onclick="setIssue(${i.id}, 'received')">Отвори повторно</button>`}
           </div></div>` : ""}` : ""}
     </div>`;
-  }).join("");
+  }).join("") + pg.html;
 }
 
 function renderRequests() {
   if (!requests.length) return `<div class="empty">Нема барања за документи.</div>`;
   const list = arrange(requests, "requests");
   if (!list.length) return `<div class="empty">Нема барања за овој приказ.</div>`;
-  return list.map((r) => {
+  const pg = paged("requests", list, render);
+  return `<div data-pager="requests"></div>` + pg.items.map((r) => {
     const open = openId === "r" + r.id, closed = ["done", "rejected"].includes(r.status);
     return `<div class="entry clickable ${open ? "open" : ""}" onclick="toggle(event, 'r${r.id}')">
       <div class="head"><div><h3>${esc(r.title)}</h3>
@@ -156,7 +160,7 @@ function renderRequests() {
             <button class="small primary" onclick="setReq(${r.id}, 'done')">Прикачи и заврши</button>
           </div></div>`}` : ""}
     </div>`;
-  }).join("");
+  }).join("") + pg.html;
 }
 
 async function renderMvr() {

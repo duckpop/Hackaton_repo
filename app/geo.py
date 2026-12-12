@@ -179,6 +179,11 @@ def place_in_text(text: str, entity_phrases: list[str], near: tuple | None = Non
     phrases, or a capitalised name after "во/кај/село…"), else a municipality. Returns
     {"name", "municipality", "lat", "lon", "kind"}; near (pin or home) breaks ties between same-named villages."""
     phrases = list(entity_phrases) + [m.group(1) for m in _PLACE_AFTER_PREPOSITION.finditer(text or "")]
+    by_name = {skeleton(m["name"]): mid for mid, m in MUNICIPALITIES.items()}
+    for ph in phrases:  # exactly a municipality's name ("Карпош"): the municipality, not a same-named village
+        mid = by_name.get(re.sub(r"(ot|ta|to)$", "", skeleton(ph))) or by_name.get(skeleton(ph))
+        if mid:
+            return _municipality_place(mid)
     for ph in phrases:
         for cand in (ph, " ".join(ph.split()[:1])):
             if skeleton(cand) in NOT_STREETS:
@@ -189,6 +194,11 @@ def place_in_text(text: str, entity_phrases: list[str], near: tuple | None = Non
     mid = municipality_from_text(" ".join(entity_phrases)) or municipality_from_text(text, strict=True)
     if not mid:
         return None
+    return _municipality_place(mid)
+
+
+def _municipality_place(mid: str) -> dict:
+    """A municipality as a place: its main town's point if there is one, else the middle of its area."""
     m = MUNICIPALITIES[mid]
     town = next((p for p in PLACES_BY_KEY.get(skeleton(m["name"]), []) if p["municipality"] == mid), None)
     lat, lon = (town["lat"], town["lon"]) if town else m["centroid"]

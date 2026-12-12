@@ -7,6 +7,7 @@ from datetime import datetime, timedelta, timezone
 
 import db
 import geo
+import landmarks
 import models_client as mc
 from catalogue import water_institution, CITIZEN_BY_ID, INTENT_BY_ID, INTENTS, NONE_EXAMPLES
 
@@ -254,8 +255,11 @@ _ADDRESS_SYSTEM = "\n".join([
     "number: куќниот број само со цифри и буква („дваесет и три“ → „23“, „седум б“ → „7б“); „бб“ ако пишува бб, "
     "б.б. или без број; null ако нема.",
     "place: градот, селото или населбата, ако се спомнати; null ако не.",
+    "landmark: објект во близина на проблемот: институција, факултет, училиште, болница, студентски дом, "
+    "трговски центар, продавница, парк, споменик, плоштад, станица; во основна форма, со името ако е дадено "
+    "(„покрај студентскиот дом Гоце Делчев“ → „студентски дом Гоце Делчев“, „кај Рамстор“ → „Рамстор“). null ако нема.",
     "Не измислувај: ако нешто не е напишано, врати null.",
-    'Одговори САМО со JSON: {"street": ..., "number": ..., "place": ...}',
+    'Одговори САМО со JSON: {"street": ..., "number": ..., "place": ..., "landmark": ...}',
 ])
 _address_cache: dict[str, dict | None] = {}
 
@@ -269,7 +273,8 @@ def extract_address(text: str) -> dict | None:
     out = mc.chat_json(_ADDRESS_SYSTEM, key, timeout=8)
     res = None
     if isinstance(out, dict):
-        res = {k: (str(out[k]).strip() if out.get(k) not in (None, "", "null") else None) for k in ("street", "number", "place")}
+        res = {k: (str(out[k]).strip() if out.get(k) not in (None, "", "null") else None)
+               for k in ("street", "number", "place", "landmark")}
     if len(_address_cache) > 500:
         _address_cache.clear()
     _address_cache[key] = res
@@ -279,20 +284,29 @@ def extract_address(text: str) -> dict | None:
 def resolve_location(text: str, place_phrases: list[str], pin: tuple | None, source: str | None,
                      citizen: dict, extracted: dict | None = None) -> dict:
     """Where the message is about, in this order: 1. a street (and house number) named in the text,
-    2. a settlement, neighbourhood or municipality named in the text, 3. the map pin, 4. the account address.
-    Returns {lat, lon, municipality, source, precise, exact, street, number, place, lines}."""
+    2. a landmark named in the text (Nominatim), 3. a settlement, neighbourhood or municipality named in the
+    text, 4. the map pin, 5. the account address.
+    Returns {lat, lon, municipality, source, precise, exact, street, number, place, landmark, lines}."""
     pin_mun = geo.municipality_at(*pin) if pin else None
     ex = dict(extracted or {})
     if ex.get("street") and geo.is_place_name(ex["street"]) and \
             not geo.exact_street_in(ex["street"], geo.city_group(pin_mun or citizen["municipality"])):
         ex["place"], ex["street"] = ex.get("place") or ex["street"], None  # "патот за Сопиште": a village, not a street
-    if ex.get("place"):
-        place_phrases = place_phrases + [ex["place"]]
-    place = geo.place_in_text(text, place_phrases, near=pin or citizen["home"])
+    near = pin or citizen["home"]
+    # A town the model read ("во Битола") goes first; a place name that is only part of a landmark's name
+    # ("споменикот на Гоце Делчев") is not a place.
+    place = geo.place_in_text(ex["place"], [ex["place"]], near=near) if ex.get("place") else None
+    if not place:
+        place = geo.place_in_text(text, place_phrases, near=near)
+        if place and ex.get("landmark") and place["kind"] == "settlement" \
+                and geo.skeleton(place["name"]) in geo.skeleton(ex["landmark"]):
+            place = geo.place_in_text("", place_phrases, near=near) or (
+                geo.place_in_text(text.replace(place["name"], " "), place_phrases, near=near))
     text_mun = place["municipality"] if place else None
     town = "centar" if not text_mun and geo.names_skopje(text) else None  # "во Скопје" points streets at Skopje
     hints = [m for m in (text_mun, town, pin_mun, citizen["municipality"]) if m]
-    out = {"street": None, "number": None, "exact": False, "place": place["name"] if place else None, "lines": None}
+    out = {"street": None, "number": None, "exact": False, "place": place["name"] if place else None, "lines": None,
+           "landmark": None}
 
     # The street: from the text patterns and from the address model (which also reads numbers written in
     # words and "бб"). When they disagree, the name that fits the words actually written wins.
@@ -304,6 +318,11 @@ def resolve_location(text: str, place_phrases: list[str], pin: tuple | None, sou
         found = (model_name, model_number or (found[1] if found else None))
     elif found and not found[1] and model_number:
         found = (found[0], model_number)
+    if found and ex.get("landmark") and not ex.get("street") and geo._norm(found[0]) in geo.skeleton(ex["landmark"]):
+        found = None  # "кај споменикот на Гоце Делчев": part of a landmark's name, not the street
+    if found and text_mun and not set(geo.STREETS[found[0]]) & geo.city_group(text_mun) \
+            and geo.skeleton(place["name"]) != geo._norm(found[0]):
+        found = None  # a street of another town than the one written in the text
     if found and place and geo.skeleton(place["name"]) == geo._norm(found[0]):
         # The "place" was the street's own name (a neighbourhood called like the street): it is a street here.
         place, text_mun, out["place"] = None, None, None
@@ -316,6 +335,12 @@ def resolve_location(text: str, place_phrases: list[str], pin: tuple | None, sou
         return {**out, "lat": lat, "lon": lon, "municipality": st["municipality"], "precise": st["precise"],
                 "source": "address" if st["number"] else "street", "street": found[0], "number": number,
                 "exact": st["exact"], "lines": st["lines"]}
+    if ex.get("landmark"):  # "кај студентскиот дом Гоце Делчев": looked up by name only
+        lm = landmarks.find_landmark(ex["landmark"], hints[0], pin or citizen["home"])
+        if lm and (not text_mun or lm["municipality"] in geo.city_group(text_mun)):
+            lat, lon = geo.round_point(lm["lat"], lm["lon"], exact=True)  # a public place, not the citizen's home
+            return {**out, "lat": lat, "lon": lon, "municipality": lm["municipality"], "precise": True,
+                    "source": "landmark", "landmark": lm["name"]}
     if place:
         if pin_mun == text_mun:  # a pin inside the named place's municipality only sharpens the point
             lat, lon = geo.round_point(*pin)
@@ -423,4 +448,5 @@ def submit(citizen_id: str, text: str, lat: float | None, lon: float | None, sou
             "sensitive": any(INTENT_BY_ID[r["intent"]].get("sensitive") for r in results),
             "municipality": municipality, "municipality_name": geo.MUNICIPALITIES[municipality]["name"],
             "location_source": loc_source, "street": loc["street"], "house_number": loc["number"],
-            "exact": loc["exact"], "place": loc["place"], "street_lines": loc["lines"], "lat": lat, "lon": lon}
+            "exact": loc["exact"], "place": loc["place"], "landmark": loc["landmark"], "street_lines": loc["lines"],
+            "lat": lat, "lon": lon}

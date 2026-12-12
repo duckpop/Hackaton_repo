@@ -10,19 +10,20 @@ A working pilot for all 80 municipalities of North Macedonia with 4 kinds of ins
 - **Personal documents** go to the institution's inbox, where an employee answers and uploads the document.
 
 ## 3. Data
-- From OpenStreetMap (ODbL): boundaries of all 80 municipalities, about 2,000 settlements, 3,450 named streets and 14,000 house-number addresses. Stored in the app: citizens' text never goes to an outside geocoder.
+- From OpenStreetMap (ODbL): boundaries of all 80 municipalities, 2,000 settlements, 3,450 streets, 14,000 house numbers, stored in the app. Landmarks („кај студентскиот дом“) are looked up in Nominatim by name only, never the citizen's text.
 - Demo citizens, institutions, reports and form templates written by the team. No real personal data.
 
 ## 4. Models (VEZILKA LiteLLM gateway)
 - **gliner-ner:** extracts locations, streets, dates and durations.
 - **qwen3-embedding-0.6b:** decides the request type first, clause by clause, with place names removed. It also groups duplicate reports.
 - **whisper:** speech to text; recording stops after 2 s of silence.
-- **qwen4-5** (thinking off): reads the street and house number (also in words, or „бб“) for fuzzy matching against OSM, and classifies only when embeddings are unsure (18 of 23 test messages never need it).
+- **omnivoice:** Macedonian read-back for the voice account (browser voice as fallback).
+- **qwen4-5** (thinking off): reads the street, house number (also in words, or „бб“) and landmark for fuzzy matching against OSM, and classifies only when embeddings are unsure (18 of 23 test messages never need it).
 
 ## 5. How it is built
 FastAPI + SQLite, plain HTML/JS with Leaflet, one Docker Compose service on RepoRun. The pipeline per message:
 1. Find entities and the address (GLiNER, Qwen4), then classify.
-2. Find the location, in this order: an address or street named in the text, a settlement or municipality named in the text, the map pin, then the address on the citizen's account. The map shows it while typing: an address as an exact pin, a street along its whole length.
+2. Find the location, in this order: an address, street or landmark named in the text, a settlement or municipality, the map pin, then the account address. The map shows it while typing: an address as an exact pin, a street along its whole length.
 3. Route by the municipality of the point.
 4. For issues, merge with an open incident when meaning (similarity ≥ 0.60, place words removed), distance (≤ 1.5 km) and time (≤ 48 h) all match. One account cannot repeat its own report or open request; limit 5 messages per 10 minutes.
 5. Priority is the number of distinct citizens reporting the same problem. Thirty messages become one entry (2 = medium, 5 = high, 10 = critical).

@@ -192,7 +192,7 @@ def locate(body: LocateQuery, request: Request):
         # Patterns found no full address: ask the address model (cached per text, ~0.5 s).
         if loc["source"] != "address" and len(body.text.split()) >= 3:
             ex = pipeline.extract_address(body.text)
-            if ex and (ex.get("street") or ex.get("place")):
+            if ex and (ex.get("street") or ex.get("place") or ex.get("landmark")):
                 loc = pipeline.resolve_location(body.text, [], pin, "pin", c, ex)
     except pipeline.SubmitError as e:
         raise HTTPException(422, str(e)) from e

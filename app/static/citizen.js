@@ -91,7 +91,7 @@ function showBanner(title, detail, kind) {
   void b.offsetWidth; b.classList.add("show");
   clearTimeout(bannerTimer); bannerTimer = setTimeout(() => b.classList.remove("show"), kind === "ok" ? 7000 : 10000);
 }
-const LOC = { address: "адреса од текстот", street: "улица од текстот", text: "место од текстот", pin: "од пинот", browser: "од пинот", account: "од адресата на сметката" };
+const LOC = { landmark: "објект од текстот", address: "адреса од текстот", street: "улица од текстот", text: "место од текстот", pin: "од пинот", browser: "од пинот", account: "од адресата на сметката" };
 const streetLabel = (r) => r.street ? `${r.street}${r.house_number ? " " + r.house_number : ""}` : "";
 
 // Draws where a message is located: the house as a pin, a street as its whole length, else a circle.
@@ -99,9 +99,9 @@ function drawLocation(r, layer, final) {
   layer.clearLayers();
   const color = final ? "#b3261e" : "#1f6feb";
   const label = (final ? "Тука е заведено: " : "Препознаено: ") +
-    (streetLabel(r) || r.place || r.municipality_name || "") + ((r.location_source || r.source) === "address" && !r.exact ? " (најблиску)" : "");
+    (streetLabel(r) || (r.landmark ? "кај " + r.landmark : "") || r.place || r.municipality_name || "") + ((r.location_source || r.source) === "address" && !r.exact ? " (најблиску)" : "");
   let bounds = null;
-  const isAddr = (r.location_source || r.source) === "address";  // a known house: a pin; else the whole street
+  const isAddr = ["address", "landmark"].includes(r.location_source || r.source);  // a known house: a pin; else the whole street
   if (r.street_lines || r.lines) {
     const lines = r.street_lines || r.lines;
     const pl = L.polyline(lines, { color, weight: isAddr ? 4 : 7, opacity: isAddr ? 0.45 : 0.75, dashArray: final ? null : "8 6" }).addTo(layer);
@@ -141,11 +141,12 @@ async function runPreview() {
   catch (e) { if (seq === previewSeq) $("locinfo").textContent = e.message; return; }
   if (seq !== previewSeq) return; // a newer keystroke already asked
   r.house_number = r.number;
-  if (["address", "street", "text"].includes(r.source)) {
+  if (["address", "street", "landmark", "text"].includes(r.source)) {
     placed.clearLayers();
     drawLocation(r, preview, false);
     const what = r.source === "address" ? `адреса ${streetLabel(r)}${r.exact ? "" : " (најблискиот познат број)"}`
-      : r.source === "street" ? `улица ${streetLabel(r)} (цела улица)` : r.place || r.municipality_name;
+      : r.source === "street" ? `улица ${streetLabel(r)} (цела улица)`
+      : r.source === "landmark" ? `кај ${r.landmark}` : r.place || r.municipality_name;
     $("locinfo").innerHTML = `📍 Препознаено во текстот: <b>${esc(what)}</b>, Општина ${esc(r.municipality_name)}`;
   } else {
     preview.clearLayers();
@@ -167,7 +168,7 @@ function renderResult(r) {
   const byId = Object.fromEntries(lastItems.map((i) => [i.id, i]));
   const loc = LOC[r.location_source] || null;
   $("result").innerHTML = `<div class="muted" style="margin-bottom:6px">Разбравме ${r.items.length === 1 ? "едно нешто" : r.items.length + " работи"}
-    ${loc && r.municipality ? ` · локација ${loc}: ${r.street ? esc(streetLabel(r)) + ", " : r.place ? esc(r.place) + ", " : ""}Општина ${esc(r.municipality_name || "")}` : ""} · <span class="chip">${esc(r.method)}</span></div>
+    ${loc && r.municipality ? ` · локација ${loc}: ${r.street ? esc(streetLabel(r)) + ", " : r.landmark ? "кај " + esc(r.landmark) + ", " : r.place ? esc(r.place) + ", " : ""}Општина ${esc(r.municipality_name || "")}` : ""} · <span class="chip">${esc(r.method)}</span></div>
     <div class="list">${r.items.map((x) => { const it = byId[x.item_id]; if (!it) return "";
       return `<div class="entry"><div class="head"><h3>${esc(it.title)}</h3><span class="pill ${it.status}">${esc(it.status_label)}</span></div>
       <div class="meta muted">→ ${esc(it.institution)}${it.municipality ? " · " + esc(it.municipality) : ""}</div>

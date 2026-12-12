@@ -16,6 +16,8 @@ NER_MODEL = os.environ.get("NER_MODEL", "gliner-ner")
 LLM_MODEL = os.environ.get("LLM_MODEL", "qwen4-5")
 STT_MODEL = os.environ.get("STT_MODEL", "whisper")
 TTS_MODEL = os.environ.get("TTS_MODEL", "omnivoice")
+TTS_VOICE = os.environ.get("TTS_VOICE", "alloy")
+TTS_STYLE = os.environ.get("TTS_STYLE", "female, middle-aged, moderate pitch")
 
 _client = httpx.Client(timeout=httpx.Timeout(60.0, connect=10.0))
 
@@ -104,19 +106,23 @@ _tts_down_until = 0.0
 
 def speak(text: str) -> bytes | None:
     """Text to speech on the gateway. After a failure it is not tried again for 5 minutes, so the
-    browser's own voice takes over at once instead of waiting on a broken backend."""
+    browser's own voice takes over at once instead of waiting on a broken backend.
+    Tried again after 2 minutes."""
     global _tts_down_until
     import time
     if not BASE or not KEY or time.time() < _tts_down_until:
         return None
     try:
-        r = _client.post(f"{BASE}/audio/speech", timeout=15, headers={"Authorization": f"Bearer {KEY}"},
-                         json={"model": TTS_MODEL, "input": text, "voice": "alloy", "response_format": "mp3"})
+        # OmniVoice reads the language from the text itself (Macedonian Cyrillic); "instructions" designs
+        # the voice (gender, age, pitch, style, accent), "voice" is required by the OpenAI-style API.
+        r = _client.post(f"{BASE}/audio/speech", timeout=30, headers={"Authorization": f"Bearer {KEY}"},
+                         json={"model": TTS_MODEL, "input": text, "voice": TTS_VOICE, "instructions": TTS_STYLE,
+                               "response_format": "mp3"})
         r.raise_for_status()
         if len(r.content) < 500:
             raise ValueError("empty audio")
         return r.content
     except Exception as e:  # noqa: BLE001
-        log.warning("speech synthesis failed, using the browser voice for 5 min: %s", e)
-        _tts_down_until = time.time() + 300
+        log.warning("speech synthesis failed, using the browser voice for 2 min: %s", e)
+        _tts_down_until = time.time() + 120
         return None

@@ -198,28 +198,40 @@ def submit(citizen_id: str, text: str, lat: float | None, lon: float | None, sou
     else:
         items, method = classify(text, entities)
 
-    # Location: pin first, then a place named in the text.
-    municipality, loc_source = None, None
-    if lat is not None and lon is not None:
-        municipality, loc_source = geo.municipality_at(lat, lon), source or "pin"
-        if municipality is None:
-            raise SubmitError("Пинот е надвор од пилот-подрачјето (10-те општини на Град Скопје).")
+    # Location, in this order: 1. a street named in the text, 2. a municipality or neighbourhood named
+    # in the text, 3. the map pin, 4. the account address.
+    place_phrases = [e["text"] for e in entities or [] if e["label"] in
+                     ("location", "street", "neighbourhood", "municipality")]
+    text_mun = geo.municipality_from_text(" ".join(place_phrases)) or geo.municipality_from_text(text, strict=True)
+    pin = (lat, lon) if lat is not None and lon is not None else None
+    pin_mun = geo.municipality_at(*pin) if pin else None
+    street = geo.street_in_text(text, place_phrases)
+    if street:
+        hints = [m for m in (text_mun, pin_mun, citizen["municipality"]) if m]
+        lat, lon, municipality, precise = geo.street_point(street, pin if pin_mun else None, hints)
         lat, lon = geo.round_point(lat, lon)
+        loc_source = "street"
+    elif text_mun:
+        municipality, loc_source = text_mun, "text"
+        if pin_mun == text_mun:  # a pin inside the named municipality only sharpens the point
+            lat, lon = geo.round_point(*pin)
+            precise = True
+        else:
+            lat, lon = geo.round_point(*geo.MUNICIPALITIES[text_mun]["centroid"])
+            precise = False
+    elif pin_mun:
+        municipality, loc_source, precise = pin_mun, source or "pin", True
+        lat, lon = geo.round_point(*pin)
+    elif pin:
+        raise SubmitError("Пинот е надвор од пилот-подрачјето (10-те општини на Град Скопје). "
+                          "Поместете го пинот или напишете ја улицата или населбата.")
     else:
-        place_text = " ".join(e["text"] for e in entities or [] if e["label"] in
-                              ("location", "street", "neighbourhood", "municipality"))
-        municipality = geo.municipality_from_text(place_text, text)
-        if municipality:
-            lat, lon = geo.round_point(*geo.MUNICIPALITIES[municipality]["centroid"])
-            loc_source = "text"
+        municipality, loc_source, precise = citizen["municipality"], "account", False
+        lat, lon = geo.round_point(*citizen["home"])
 
     if not items:
         return {"items": [], "method": method, "entities": entities,
                 "message": "Не препознавме проблем или барање за документ. Опишете што се случило или што ви треба."}
-
-    needs_location = any(INTENT_BY_ID[i["intent"]]["kind"] == "issue" for i in items) and municipality is None
-    if needs_location:
-        raise SubmitError("Каде е проблемот? Поставете пин на мапата или напишете ја населбата.")
 
     sub_id = db.ex("INSERT INTO submissions(citizen_id,text,lat,lon,location_source,municipality,entities,method,created_at)"
                    " VALUES(?,?,?,?,?,?,?,?,?)",
@@ -230,16 +242,11 @@ def submit(citizen_id: str, text: str, lat: float | None, lon: float | None, sou
     for it, vec in zip(items, vecs):
         intent = INTENT_BY_ID[it["intent"]]
         kind, category = intent["kind"], intent["category"]
-        # Documents for the municipality go to the citizen's registered municipality, not the pin.
-        if kind == "document":
-            target_mun = citizen["municipality"]
-        else:
-            target_mun = municipality
-        inst = institution_for(category, target_mun)
+        inst = institution_for(category, municipality)
         incident_id, grouping = None, None
         if kind == "issue":
             status = "received"
-            incident_id, grouping = find_incident(intent["id"], lat, lon, vec, at, precise=loc_source != "text")
+            incident_id, grouping = find_incident(intent["id"], lat, lon, vec, at, precise=precise)
             if incident_id:
                 db.ex("UPDATE incidents SET last_report_at=?, updated_at=? WHERE id=?", (ts, ts, incident_id))
             else:
@@ -256,9 +263,10 @@ def submit(citizen_id: str, text: str, lat: float | None, lon: float | None, sou
             "INSERT INTO items(submission_id,citizen_id,intent,kind,category,mode,institution_id,municipality,lat,lon,"
             "summary,embedding,incident_id,status,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
             (sub_id, citizen_id, intent["id"], kind, category, intent.get("mode"), inst,
-             target_mun if kind == "document" else municipality, lat, lon, it["summary"],
+             municipality, lat, lon, it["summary"],
              db.dumps(vec) if vec else None, incident_id, status, ts, ts))
         results.append({"item_id": item_id, "intent": intent["id"], "grouped_with_existing": bool(grouping),
                         "grouping": grouping})
     return {"submission_id": sub_id, "items": results, "method": method, "entities": entities,
-            "municipality": municipality, "location_source": loc_source}
+            "municipality": municipality, "municipality_name": geo.MUNICIPALITIES[municipality]["name"],
+            "location_source": loc_source, "street": street, "lat": lat, "lon": lon}

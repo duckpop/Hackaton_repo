@@ -120,7 +120,7 @@ def logout(request: Request):
 def me(request: Request):
     c = CITIZEN_BY_ID.get(request.session.get("citizen_id", ""))
     if c:
-        return {"role": "citizen", "id": c["id"], "name": c["name"],
+        return {"role": "citizen", "id": c["id"], "name": c["name"], "phone": c["phone"], "address": c["address"],
                 "municipality": geo.MUNICIPALITIES[c["municipality"]]["name"]}
     i = INSTITUTION_BY_ID.get(request.session.get("institution_id", ""))
     if i:
@@ -255,7 +255,8 @@ def inst_incidents(request: Request):
             "priority": pipeline.priority(inc), "created_at": inc["created_at"], "last_report_at": inc["last_report_at"],
             # Reporter names only for the institution responsible for the issue.
             "reports": [{"text": _text_for_institution(r["submission_id"], r["text"], r["summary"]), "at": r["created_at"],
-                         "by": CITIZEN_BY_ID[r["citizen_id"]]["name"] if act else "Скриено"} for r in reports],
+                         "by": CITIZEN_BY_ID[r["citizen_id"]]["name"] if act else "Скриено",
+                         "phone": CITIZEN_BY_ID[r["citizen_id"]]["phone"] if act else None} for r in reports],
             "timeline": _timeline(None, inc["id"], "/api/inst/files"),
         })
     order = {"received": 0, "in_progress": 1, "resolved": 2}
@@ -296,6 +297,8 @@ def inst_requests(request: Request):
         c = CITIZEN_BY_ID[it["citizen_id"]]
         out.append({"id": it["id"], "title": INTENT_BY_ID[it["intent"]]["title"], "summary": it["summary"],
                     "text": _text_for_institution(it["submission_id"], it["text"], it["summary"]), "citizen": c["name"], "citizen_municipality": _mun_name(c["municipality"]),
+                    "citizen_phone": c["phone"], "citizen_address": c["address"],
+                    "municipality": _mun_name(it["municipality"]),
                     "status": it["status"], "status_label": STATUS_LABEL[it["status"]], "created_at": it["created_at"],
                     "timeline": _timeline(it["id"], None, "/api/inst/files")})
     order = {"sent": 0, "in_review": 1, "needs_info": 2, "done": 3, "rejected": 4}

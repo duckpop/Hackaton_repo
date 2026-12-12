@@ -1,6 +1,6 @@
 const $ = (id) => document.getElementById(id);
 const map = baseMap("map", 12);
-let pin = null, pinSource = null;
+let pin = null, pinSource = null, placed = null;
 
 fetch("/api/geo/municipalities").then((r) => r.json()).then((g) =>
   L.geoJSON(g, { style: { color: "#5b6475", weight: 1, fillOpacity: 0.03 } }).addTo(map));
@@ -28,13 +28,13 @@ async function loadAccounts() {
   const [acc, me] = await Promise.all([api("/api/demo/accounts"), api("/api/me")]);
   $("account").innerHTML = `<option value="">— изберете граѓанин —</option>` +
     acc.citizens.map((c) => `<option value="${c.id}">${esc(c.name)} · ${esc(c.municipality)}</option>`).join("");
-  if (me.role === "citizen") $("account").value = me.id;
-  else if (acc.citizens.length) { await api("/api/login", { method: "POST", body: JSON.stringify({ role: "citizen", id: acc.citizens[0].id }) }); $("account").value = acc.citizens[0].id; }
+  if (me.role === "citizen") { $("account").value = me.id; showProfile(me); }
+  else if (acc.citizens.length) { showProfile(await api("/api/login", { method: "POST", body: JSON.stringify({ role: "citizen", id: acc.citizens[0].id }) })); $("account").value = acc.citizens[0].id; }
   loadItems();
 }
 $("account").onchange = async (e) => {
   if (!e.target.value) return;
-  await api("/api/login", { method: "POST", body: JSON.stringify({ role: "citizen", id: e.target.value }) });
+  showProfile(await api("/api/login", { method: "POST", body: JSON.stringify({ role: "citizen", id: e.target.value }) }));
   $("result").innerHTML = ""; lastKey = null; lastItems = []; loadItems();
 };
 
@@ -49,18 +49,23 @@ $("send").onclick = async () => {
     const r = await api("/api/submit", { method: "POST", body: JSON.stringify(body) });
     await loadItems();
     renderResult(r);
+    if (r.lat && r.items.length) { placed && map.removeLayer(placed); placed = L.circleMarker([r.lat, r.lon], { radius: 9, color: "#b3261e" }).addTo(map).bindTooltip("Тука е заведено").openTooltip(); }
     if (r.items.length) $("text").value = "";
   } catch (e) { $("error").textContent = e.message; }
   finally { $("send").disabled = false; $("send").textContent = "Испрати"; }
 };
 
 let lastItems = [], lastKey = null;
+const LOC = { street: "улица од текстот", text: "од текстот", pin: "од пинот", browser: "од пинот", account: "од адресата на сметката" };
+function showProfile(me) {
+  $("profile").innerHTML = `Сметка: <b>${esc(me.name)}</b> · ${esc(me.address)}, ${esc(me.municipality)} · ${esc(me.phone)}`;
+}
 function renderResult(r) {
   if (!r.items.length) { $("result").innerHTML = `<div class="entry">${esc(r.message)}</div>`; return; }
   const byId = Object.fromEntries(lastItems.map((i) => [i.id, i]));
-  const loc = r.location_source === "text" ? "од текстот" : r.location_source ? "од пинот" : null;
+  const loc = LOC[r.location_source] || null;
   $("result").innerHTML = `<div class="muted" style="margin-bottom:6px">Разбравме ${r.items.length === 1 ? "едно нешто" : r.items.length + " работи"}
-    ${loc && r.municipality ? ` · локација ${loc}` : ""} · <span class="chip">${esc(r.method)}</span></div>
+    ${loc && r.municipality ? ` · локација ${loc}: ${r.street ? esc(r.street) + ", " : ""}${esc(r.municipality_name || "")}` : ""} · <span class="chip">${esc(r.method)}</span></div>
     <div class="list">${r.items.map((x) => { const it = byId[x.item_id]; if (!it) return "";
       return `<div class="entry"><div class="head"><h3>${esc(it.title)}</h3><span class="pill ${it.status}">${esc(it.status_label)}</span></div>
       <div class="meta muted">→ ${esc(it.institution)}${it.municipality ? " · " + esc(it.municipality) : ""}</div>

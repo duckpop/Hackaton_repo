@@ -23,18 +23,32 @@ CATEGORY_LABEL = {"water": "Вода", "electricity": "Струја", "municipal
 
 # ---- Demo citizens (fictional people) ------------------------------------------
 CITIZENS = [
-    {"id": "c1", "name": "Ана Петровска", "municipality": "karposh"},
-    {"id": "c2", "name": "Марко Стојанов", "municipality": "aerodrom"},
-    {"id": "c3", "name": "Елена Николовска", "municipality": "centar"},
-    {"id": "c4", "name": "Бесим Алиу", "municipality": "chair"},
-    {"id": "c5", "name": "Ивана Трајковска", "municipality": "kisela-voda"},
-    {"id": "c6", "name": "Горан Илиевски", "municipality": "karposh"},
-    {"id": "c7", "name": "Сара Димова", "municipality": "karposh"},
-    {"id": "c8", "name": "Арбен Рами", "municipality": "chair"},
-    {"id": "c9", "name": "Мила Костовска", "municipality": "centar"},
-    {"id": "c10", "name": "Филип Ристовски", "municipality": "gazi-baba"},
-    {"id": "c11", "name": "Јована Савевска", "municipality": "aerodrom"},
-    {"id": "c12", "name": "Дарко Спасов", "municipality": "butel"},
+    # Fictional people and demo phone numbers. "home" is the registered address, used as the last
+    # location fallback (text first, then the map pin, then the account address).
+    {"id": "c1", "name": "Ана Петровска", "municipality": "karposh", "phone": "+389 70 000 101",
+     "address": "бул. Партизански одреди 70", "home": (42.0016, 21.4048)},
+    {"id": "c2", "name": "Марко Стојанов", "municipality": "aerodrom", "phone": "+389 70 000 102",
+     "address": "бул. Јане Сандански 40", "home": (41.9862, 21.4691)},
+    {"id": "c3", "name": "Елена Николовска", "municipality": "centar", "phone": "+389 70 000 103",
+     "address": "ул. Македонија 12", "home": (41.9960, 21.4300)},
+    {"id": "c4", "name": "Бесим Алиу", "municipality": "chair", "phone": "+389 70 000 104",
+     "address": "ул. Цветан Димов 25", "home": (42.0040, 21.4400)},
+    {"id": "c5", "name": "Ивана Трајковска", "municipality": "kisela-voda", "phone": "+389 70 000 105",
+     "address": "ул. Првомајска 15", "home": (41.9768, 21.4410)},
+    {"id": "c6", "name": "Горан Илиевски", "municipality": "karposh", "phone": "+389 70 000 106",
+     "address": "бул. Партизански одреди 102", "home": (42.0040, 21.3950)},
+    {"id": "c7", "name": "Сара Димова", "municipality": "karposh", "phone": "+389 70 000 107",
+     "address": "ул. Орце Николов 50", "home": (41.9995, 21.4000)},
+    {"id": "c8", "name": "Арбен Рами", "municipality": "chair", "phone": "+389 70 000 108",
+     "address": "ул. Цветан Димов 60", "home": (42.0060, 21.4420)},
+    {"id": "c9", "name": "Мила Костовска", "municipality": "centar", "phone": "+389 70 000 109",
+     "address": "ул. Даме Груев 7", "home": (41.9940, 21.4290)},
+    {"id": "c10", "name": "Филип Ристовски", "municipality": "gazi-baba", "phone": "+389 70 000 110",
+     "address": "бул. Александар Македонски 25", "home": (42.0100, 21.4700)},
+    {"id": "c11", "name": "Јована Савевска", "municipality": "aerodrom", "phone": "+389 70 000 111",
+     "address": "ул. Васил Ѓоргов 18", "home": (41.9858, 21.4699)},
+    {"id": "c12", "name": "Дарко Спасов", "municipality": "butel", "phone": "+389 70 000 112",
+     "address": "ул. Радишанска 12", "home": (42.0350, 21.4450)},
 ]
 CITIZEN_BY_ID = {c["id"]: c for c in CITIZENS}
 

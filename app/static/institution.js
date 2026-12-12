@@ -83,7 +83,7 @@ function renderIssues() {
         <div class="row">${resolved ? "" : `<span class="prio ${i.priority.level}" title="${esc(i.priority.why)}">${esc(i.priority.label)} · ×${i.priority.reports}</span>`}<span class="pill ${i.status}">${esc(i.status_label)}</span></div></div>
       ${i.can_act ? "" : `<div class="meta"><span class="chip">Само преглед · надлежно: ${esc(i.responsible)}</span></div>`}
       ${open ? `<div class="meta muted">${esc(i.priority.why)}</div>
-        ${(showAll.has(i.id) ? i.reports : i.reports.slice(0, 1)).map((r) => `<p class="quote">${esc(r.text)}<br><span class="muted">${esc(r.by)} · ${when(r.at)}</span></p>`).join("")}
+        ${(showAll.has(i.id) ? i.reports : i.reports.slice(0, 1)).map((r) => `<p class="quote">${esc(r.text)}<br><span class="muted">${esc(r.by)}${r.phone ? " · " + esc(r.phone) : ""} · ${when(r.at)}</span></p>`).join("")}
         ${i.reports.length > 1 ? `<button class="small" style="margin-top:6px" onclick="event.stopPropagation(); toggleReports(${i.id})">${showAll.has(i.id) ? "Скриј ги другите пријави" : `+ уште ${i.reports.length - 1} пријави за истиот проблем`}</button>` : ""}
         ${timelineHtml(i.timeline)}
         ${i.can_act ? `<div class="actions" onclick="event.stopPropagation()">
@@ -102,7 +102,7 @@ function renderRequests() {
     const open = openId === "r" + r.id, closed = ["done", "rejected"].includes(r.status);
     return `<div class="entry clickable ${open ? "open" : ""}" onclick="toggle(event, 'r${r.id}')">
       <div class="head"><div><h3>${esc(r.title)}</h3>
-        <div class="meta muted">${esc(r.citizen)} · жител на ${esc(r.citizen_municipality)} · ${when(r.created_at)}</div></div>
+        <div class="meta muted">${esc(r.citizen)} · ${esc(r.citizen_address)}, ${esc(r.citizen_municipality)} · ${esc(r.citizen_phone)} · ${when(r.created_at)}</div></div>
         <span class="pill ${r.status}">${esc(r.status_label)}</span></div>
       ${open ? `<p class="quote">${esc(r.text)}</p>${timelineHtml(r.timeline)}
         ${closed ? "" : `<div class="actions" onclick="event.stopPropagation()">

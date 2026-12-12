@@ -10,8 +10,8 @@ A working pilot for Skopje's 10 municipalities with 4 institutions (water utilit
 - **Personal documents** go to the institution's inbox, where an employee answers and uploads the document.
 
 ## 3. Data
-- Municipality boundaries for the City of Skopje from OpenStreetMap (ODbL).
-- Demo citizens, institutions, reports and form templates written by the team. No real personal data is used.
+- Municipality boundaries and about 1,500 named streets of the City of Skopje from OpenStreetMap (ODbL), stored in the app so that citizens' text is never sent to an outside geocoder.
+- Demo citizens (with fictional phone numbers and addresses), institutions, reports and form templates written by the team. No real personal data is used.
 
 ## 4. Models (VEZILKA LiteLLM gateway)
 - **gliner-ner:** extracts locations, streets, dates and durations.
@@ -22,7 +22,7 @@ A working pilot for Skopje's 10 municipalities with 4 institutions (water utilit
 FastAPI + SQLite, plain HTML/JS with Leaflet, one Docker Compose service on RepoRun. The pipeline per message:
 1. Find the entities (GLiNER).
 2. Classify the message (embeddings, with Qwen4 only when unsure).
-3. Find the location: map pin first, then a place named in the text.
+3. Find the location, in this order: a street named in the text, a municipality or neighbourhood named in the text, the map pin, then the address on the citizen's account (demo accounts have a phone number and home address).
 4. Look up the municipality from the point.
 5. Route to the responsible institution.
 6. For issues, merge with an open incident when meaning (embedding similarity ≥ 0.55), distance (≤ 1.5 km) and time (≤ 48 h) all match.

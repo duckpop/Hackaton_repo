@@ -70,6 +70,9 @@ CITIZENS = [
      "address": "ул. Тоде Думба 108, Куманово", "home": (42.120122, 21.730234)},
     {"id": "c17", "name": "Весна Трајческа", "municipality": "prilep", "phone": "+389 70 000 117",
      "address": "ул. Александар Македонски 55, Прилеп", "home": (41.342035, 21.556537)},
+    # Voice account for a blind or low-vision citizen: a beep before listening, the text read back after.
+    {"id": "c18", "name": "Стојан Митревски", "municipality": "aerodrom", "phone": "+389 70 000 118",
+     "address": "ул. АСНОМ 24", "home": (41.991529, 21.465627), "voice": True},
 ]
 CITIZEN_BY_ID = {c["id"]: c for c in CITIZENS}
 

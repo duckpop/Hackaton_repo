@@ -7,7 +7,7 @@ import uuid
 from pathlib import Path
 
 from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
-from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 from starlette.middleware.sessions import SessionMiddleware
@@ -90,7 +90,7 @@ def template(intent_id: str):
 
 @app.get("/api/demo/accounts")
 def accounts():
-    return {"citizens": [{"id": c["id"], "name": c["name"],
+    return {"citizens": [{"id": c["id"], "name": c["name"] + (" (говорен режим)" if c.get("voice") else ""),
                           "municipality": geo.MUNICIPALITIES[c["municipality"]]["name"]} for c in CITIZENS],
             "institutions": [{"id": i["id"], "name": i["name"], "kind": i["kind"], "group": i["group"],
                               "municipalities": [i["municipality"]] if i.get("municipality") else i.get("municipalities")}
@@ -125,7 +125,8 @@ def me(request: Request):
     c = CITIZEN_BY_ID.get(request.session.get("citizen_id", ""))
     if c:
         return {"role": "citizen", "id": c["id"], "name": c["name"], "phone": c["phone"], "address": c["address"],
-                "municipality": geo.MUNICIPALITIES[c["municipality"]]["name"], "home": c["home"]}
+                "municipality": geo.MUNICIPALITIES[c["municipality"]]["name"], "home": c["home"],
+                "voice": bool(c.get("voice"))}
     i = INSTITUTION_BY_ID.get(request.session.get("institution_id", ""))
     if i:
         return {"role": "institution", "id": i["id"], "name": i["name"], "kind": i["kind"],
@@ -188,9 +189,28 @@ def locate(body: LocateQuery, request: Request):
     pin = (body.lat, body.lon) if body.lat is not None and body.lon is not None else None
     try:
         loc = pipeline.resolve_location(body.text, [], pin, "pin", c)
+        # Patterns found no full address: ask the address model (cached per text, ~0.5 s).
+        if loc["source"] != "address" and len(body.text.split()) >= 3:
+            ex = pipeline.extract_address(body.text)
+            if ex and (ex.get("street") or ex.get("place")):
+                loc = pipeline.resolve_location(body.text, [], pin, "pin", c, ex)
     except pipeline.SubmitError as e:
         raise HTTPException(422, str(e)) from e
     return {**loc, "municipality_name": geo.MUNICIPALITIES[loc["municipality"]]["name"]}
+
+
+class SpeakQuery(BaseModel):
+    text: str = Field(min_length=1, max_length=1500)
+
+
+@app.post("/api/speak")
+def speak(body: SpeakQuery, request: Request):
+    """Read text aloud for the voice account (gateway TTS). 503 tells the page to use the browser's voice."""
+    citizen(request)
+    audio = models_client.speak(body.text)
+    if not audio:
+        raise HTTPException(503, "Синтезата на говор не е достапна.")
+    return Response(audio, media_type="audio/mpeg")
 
 
 @app.post("/api/transcribe")
@@ -217,7 +237,7 @@ def my_items(request: Request):
     c = citizen(request)
     out = []
     for it in db.q("SELECT i.*, s.text AS text FROM items i JOIN submissions s ON s.id=i.submission_id "
-                   "WHERE i.citizen_id=? AND i.hidden=0 ORDER BY i.id DESC", (c["id"],)):
+                   "WHERE i.citizen_id=? AND i.hidden=0 AND i.citizen_deleted=0 ORDER BY i.id DESC", (c["id"],)):
         intent = INTENT_BY_ID[it["intent"]]
         status = it["status"]
         incident = None
@@ -235,6 +255,25 @@ def my_items(request: Request):
             "timeline": _timeline(it["id"], it["incident_id"], "/api/my/files"),
         })
     return out
+
+
+FINISHED = {"resolved", "done", "rejected", "instant"}
+
+
+@app.delete("/api/my/items/{item_id}")
+def delete_my_item(item_id: int, request: Request):
+    """Remove a finished report or request from the citizen's own list (the institution keeps its record)."""
+    c = citizen(request)
+    it = db.one("SELECT * FROM items WHERE id=? AND citizen_id=? AND citizen_deleted=0", (item_id, c["id"]))
+    if not it:
+        raise HTTPException(404, "Нема таква ставка.")
+    status = it["status"]
+    if it["incident_id"]:
+        status = db.one("SELECT status FROM incidents WHERE id=?", (it["incident_id"],))["status"]
+    if status not in FINISHED:
+        raise HTTPException(409, "Може да се бришат само решени или завршени ставки.")
+    db.ex("UPDATE items SET citizen_deleted=1, updated_at=? WHERE id=?", (db.now(), item_id))
+    return {"ok": True}
 
 
 class Reply(BaseModel):
@@ -273,16 +312,16 @@ def my_file(message_id: int, request: Request):
 
 def _visible_incidents(inst: dict) -> list[dict]:
     if inst["kind"] == "water":  # its own service area
-        return db.q("SELECT * FROM incidents WHERE category='water' AND institution_id=?", (inst["id"],))
+        return db.q("SELECT * FROM incidents WHERE deleted=0 AND category='water' AND institution_id=?", (inst["id"],))
     if inst["kind"] == "electricity":
-        return db.q("SELECT * FROM incidents WHERE category='electricity'")
+        return db.q("SELECT * FROM incidents WHERE deleted=0 AND category='electricity'")
     if inst["kind"] == "municipality":
         # Its own issues plus water (the water utility is a public enterprise of the city). Electricity
         # (EVN, a private national company) and МВР cases (domestic violence) are not shown.
-        return db.q("SELECT * FROM incidents WHERE municipality=? AND category IN ('municipality','water')",
+        return db.q("SELECT * FROM incidents WHERE deleted=0 AND municipality=? AND category IN ('municipality','water')",
                     (inst["municipality"],))
     if inst["kind"] == "mvr":
-        return db.q("SELECT * FROM incidents WHERE institution_id='mvr'")
+        return db.q("SELECT * FROM incidents WHERE deleted=0 AND institution_id='mvr'")
     return []
 
 
@@ -318,6 +357,33 @@ def inst_incidents(request: Request):
     return out
 
 
+@app.delete("/api/inst/incidents/{incident_id}")
+def delete_incident(incident_id: int, request: Request):
+    """The responsible institution removes a resolved problem from its window. Citizens keep it in their lists."""
+    inst = institution(request)
+    inc = db.one("SELECT * FROM incidents WHERE id=? AND deleted=0", (incident_id,))
+    if not inc or not _can_act(inst, inc):
+        raise HTTPException(404, "Нема таков проблем во вашата надлежност.")
+    if inc["status"] != "resolved":
+        raise HTTPException(409, "Може да се бришат само решени проблеми.")
+    db.ex("UPDATE incidents SET deleted=1, updated_at=? WHERE id=?", (db.now(), incident_id))
+    return {"ok": True}
+
+
+@app.delete("/api/inst/requests/{item_id}")
+def delete_request(item_id: int, request: Request):
+    """Remove a finished (done or rejected) document request from the institution's inbox."""
+    inst = institution(request)
+    it = db.one("SELECT * FROM items WHERE id=? AND institution_id=? AND kind='document' AND inst_deleted=0",
+                (item_id, inst["id"]))
+    if not it:
+        raise HTTPException(404, "Нема такво барање.")
+    if it["status"] not in ("done", "rejected"):
+        raise HTTPException(409, "Може да се бришат само завршени или одбиени барања.")
+    db.ex("UPDATE items SET inst_deleted=1, updated_at=? WHERE id=?", (db.now(), item_id))
+    return {"ok": True}
+
+
 class IncidentUpdate(BaseModel):
     status: str
     text: str | None = Field(default=None, max_length=2000)
@@ -346,7 +412,7 @@ def inst_requests(request: Request):
     inst = institution(request)
     out = []
     for it in db.q("SELECT i.*, s.text AS text FROM items i JOIN submissions s ON s.id=i.submission_id "
-                   "WHERE i.institution_id=? AND i.kind='document' AND i.mode='personal' ORDER BY i.id DESC",
+                   "WHERE i.institution_id=? AND i.kind='document' AND i.mode='personal' AND i.inst_deleted=0 ORDER BY i.id DESC",
                    (inst["id"],)):
         c = CITIZEN_BY_ID[it["citizen_id"]]
         out.append({"id": it["id"], "title": INTENT_BY_ID[it["intent"]]["title"], "summary": it["summary"],

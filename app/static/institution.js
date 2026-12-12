@@ -118,7 +118,7 @@ function renderIssues() {
     return `<div class="entry clickable ${open ? "open" : ""} ${i.can_act ? "" : "viewonly"}" onclick="toggle(event, ${i.id})">
       <div class="head"><div><h3>${esc(i.title)}</h3>
         <div class="meta muted">${esc(i.type)} · ${esc(i.municipality)} · ${i.priority.reports} ${i.priority.reports === 1 ? "граѓанин" : "граѓани"} · прва пријава ${when(i.created_at)}${i.priority.reports > 1 ? ` · последна ${when(i.last_report_at)}` : ""}</div></div>
-        <div class="row">${resolved ? "" : `<span class="prio ${i.priority.level}" title="${esc(i.priority.why)}">${esc(i.priority.label)} · ×${i.priority.reports}</span>`}<span class="pill ${i.status}">${esc(i.status_label)}</span></div></div>
+        <div class="row">${resolved ? "" : `<span class="prio ${i.priority.level}" title="${esc(i.priority.why)}">${esc(i.priority.label)} · ×${i.priority.reports}</span>`}<span class="pill ${i.status}">${esc(i.status_label)}</span>${resolved && i.can_act ? trashButton(`/api/inst/incidents/${i.id}`, i.title) : ""}</div></div>
       ${i.can_act ? "" : `<div class="meta"><span class="chip">Само преглед · надлежно: ${esc(i.responsible)}</span></div>`}
       ${i.reports.some((r) => r.hidden) ? `<div class="meta"><span class="chip">🔒 ${i.reports.every((r) => r.hidden) ? "Скриена пријава" : "Вклучува скриени пријави"} · граѓанинот не очекува одговор, не го контактирајте преку апликацијата</span></div>` : ""}
       ${open ? `<div class="meta muted">${esc(i.priority.why)}</div>
@@ -144,7 +144,7 @@ function renderRequests() {
     return `<div class="entry clickable ${open ? "open" : ""}" onclick="toggle(event, 'r${r.id}')">
       <div class="head"><div><h3>${esc(r.title)}</h3>
         <div class="meta muted">${esc(r.citizen)} · ${esc(r.citizen_address)}, ${esc(r.citizen_municipality)} · ${esc(r.citizen_phone)} · ${when(r.created_at)}</div></div>
-        <span class="pill ${r.status}">${esc(r.status_label)}</span></div>
+        <div class="row"><span class="pill ${r.status}">${esc(r.status_label)}</span>${closed ? trashButton(`/api/inst/requests/${r.id}`, r.title) : ""}</div></div>
       ${open ? `<p class="quote">${esc(r.text)}</p>${timelineHtml(r.timeline)}
         ${closed ? "" : `<div class="actions" onclick="event.stopPropagation()">
           <textarea id="rmsg-${r.id}" placeholder="Порака до граѓанинот"></textarea>
@@ -166,6 +166,7 @@ async function renderMvr() {
       <a href="/api/templates/${c.id}" target="_blank">Отвори образец →</a></div></div>`).join("");
 }
 
+function afterDelete() { lastKey = null; openId = null; load(); }
 function toggleReports(id) { showAll.has(id) ? showAll.delete(id) : showAll.add(id); render(); }
 function toggle(ev, id) {
   if (ev.target.closest("a, button, textarea, input")) return;

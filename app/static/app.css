@@ -108,3 +108,18 @@ h3 { font-size: 15px; margin: 0; }
 .toolbar label { display: flex; align-items: center; gap: 6px; color: var(--muted); }
 .toolbar select { font-size: 13px; padding: 4px 8px; }
 .toolbar #shown { margin-left: auto; }
+
+/* voice account */
+.voice-note { margin-top: 8px; padding: 8px 12px; border-radius: 8px; background: #eef3fb; color: var(--info); font-size: 14px; }
+.voice-mode .mic { width: 64px; height: 64px; right: 12px; bottom: 14px; }
+.voice-mode .mic svg { width: 32px; height: 32px; }
+.voice-mode .textwrap textarea { padding-right: 86px; min-height: 120px; }
+
+/* delete finished items */
+button.trash { display: inline-grid; place-items: center; width: 30px; height: 30px; padding: 0; border-radius: 8px;
+  color: var(--muted); background: transparent; border: 1px solid transparent; }
+button.trash svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
+button.trash:hover { color: var(--accent); background: #fdf0ef; border-color: #f3c9c6; }
+.confirm-del { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 6px; font-size: 13px; color: var(--ink);
+  background: #fdf0ef; border: 1px solid #f3c9c6; border-radius: 8px; padding: 4px 6px; }
+button.danger { background: var(--accent); color: #fff; border-color: var(--accent); }

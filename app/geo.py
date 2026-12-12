@@ -1,6 +1,7 @@
 """Location helpers for all of North Macedonia: which municipality a point is in, and places, streets
 and house numbers named in a citizen's text. Everything runs on offline OpenStreetMap data built by
 scripts/build_osm_data.py, so a citizen's text is never sent to an outside geocoding service."""
+import difflib
 import json
 import math
 import re
@@ -259,6 +260,48 @@ def find_street(phrase: str, prefer: set[str] | None = None) -> str | None:
     return best[1] if best else None
 
 
+def match_street(name: str, prefer: set[str] | None = None) -> str | None:
+    """Closest street in the data for a name a model wrote ("Партизанска", "Partizanski odredi", a typo):
+    the usual lookup first, then the most similar name, in the citizen's town before the rest of the country."""
+    if not name or skeleton(name) in NOT_STREETS:
+        return None
+    exact = find_street(name, prefer)
+    if exact:
+        return exact
+    q = _norm(STREET_ALIASES.get(_norm(name), name))
+    if len(q) < 4:
+        return None
+    prefer = prefer or set()
+    local = [k for k, names in _STREET_INDEX.items() if any(prefer & set(STREETS[n]) for n in names)]
+    for keys, cutoff in ((local + list(STREET_ALIASES), 0.78), (list(_STREET_INDEX), 0.86)):
+        hit = difflib.get_close_matches(q, keys, n=1, cutoff=cutoff)
+        if hit:
+            key = _norm(STREET_ALIASES.get(hit[0], hit[0]))
+            return min(_STREET_INDEX[key], key=lambda n: (0 if prefer & set(STREETS[n]) else 1, -_size(n)))
+    return None
+
+
+def exact_street_in(name: str, muns: set[str]) -> bool:
+    """A street with exactly this name exists in these municipalities."""
+    return any(muns & set(STREETS[n]) for n in _STREET_INDEX.get(_norm(name), []))
+
+
+def text_fit(name: str, text: str) -> float:
+    """How closely the street name (or a nickname of it) appears in the text, 0..1."""
+    toks = skeleton(text).split()
+    forms = [_norm(name)] + [k for k, v in STREET_ALIASES.items() if _norm(v) == _norm(name)]
+    best = 0.0
+    for f in forms:
+        k = max(1, len(f.split()))
+        for i in range(len(toks) - k + 1):
+            best = max(best, difflib.SequenceMatcher(None, f, " ".join(toks[i:i + k])).ratio())
+    return best
+
+
+def is_place_name(name: str) -> bool:
+    return _is_place(name)
+
+
 # Place names GLiNER finds that are also street names but almost never mean the street.
 NOT_STREETS = {skeleton(n) for n in ["македонија", "скопје", "skopje", "србија", "грција", "европа", "косово",
                                      "албанија", "бугарија"]}
@@ -267,16 +310,43 @@ _STREET_AFTER_KEYWORD = re.compile(r"(?:улица|ул\.|булевар|бул\
 _STREET_AFTER_PREPOSITION = re.compile(
     rf"(?:^|\s)(?:на|кај|пред|покрај|по|до|од|во|na|kaj|pred|pokraj)\s+"
     rf"([{_UPPER}][\w\-]+(?:\s+(?:[{_UPPER}0-9][\w\-]*|одреди|сандански))?)")
-_HOUSE_NUMBER = re.compile(r"^[\s,]*(?:бр\.?|број|br\.?|broj|№)?\s*(\d{1,4})(?:\s?([а-шa-z])(?![\w]))?", re.I)
+_HOUSE_NUMBER = re.compile(r"^[\s,]*(?:(бб|б\.\s?б\.?|bb|без\s+број|bez\s+broj)(?!\w)|(?:бр\.?|број|br\.?|broj|№)?\s*(\d{1,4})(?:\s?([а-шa-z])(?![\w]))?)", re.I)
+NO_NUMBER = "bb"  # "бб" / "без број": the address officially has no house number
 
 
 def _is_place(phrase: str) -> bool:
     return bool(municipality_from_text(phrase) or _settlement(phrase, None))
 
 
+def normalize_number(n: str | None) -> str | None:
+    """"23", "7б" -> "7b", "бб"/"без број" -> "bb"."""
+    if not n:
+        return None
+    n = str(n).strip().lower()
+    if re.fullmatch(r"(бб|б\.\s?б\.?|bb|без\s+број|bez\s+broj)", n):
+        return NO_NUMBER
+    m = re.match(r"(\d{1,4})\s*-?\s*([а-шa-z])?(?!\w)", n)
+    return (m.group(1) + skeleton(m.group(2) or "")) if m else None
+
+
+_NO_NUMBER_IN_TEXT = re.compile(r"(?<!\w)(бб|б\.\s?б|bb|без\s+број|bez\s+broj)(?!\w)", re.I)
+_NUMBER_WORDS = re.compile(r"(?<!\w)(eden|edna|edno|dva|dve|tri|cetiri|pet|sest|sedum|osum|devet|\w*eset|sto|dvesta|trista|\w*stotini)(?!\w)")
+
+
+def number_supported(number: str | None, text: str) -> str | None:
+    """Keep a house number a model returned only if the text really has one (digits, words or "бб")."""
+    if not number:
+        return None
+    if number == NO_NUMBER:
+        return number if _NO_NUMBER_IN_TEXT.search(text) else None
+    return number if re.search(r"\d", text) or _NUMBER_WORDS.search(skeleton(text)) else None
+
+
 def _number_after(text: str, end: int) -> str | None:
     m = _HOUSE_NUMBER.match(text[end:])
-    return (m.group(1) + skeleton(m.group(2) or "")) if m else None
+    if not m:
+        return None
+    return NO_NUMBER if m.group(1) else m.group(2) + skeleton(m.group(3) or "")
 
 
 def street_in_text(text: str, entity_phrases: list[str], prefer: set[str] | None = None) -> tuple[str, str | None] | None:
@@ -306,8 +376,8 @@ def street_in_text(text: str, entity_phrases: list[str], prefer: set[str] | None
         phrase = re.sub(r"\s+\d+$", "", m.group(1))
         if skeleton(phrase) in NOT_STREETS:
             continue
-        name = find_street(phrase, prefer)
         number = _number_after(text, m.start(1) + len(phrase))
+        name = find_street(phrase, prefer) or (match_street(phrase, prefer) if number else None)
         # A name that is also a town or village counts as a street only with a house number after it,
         # or when the street is in the citizen's own town ("на Цар Самоил 9").
         if name and (number or not _is_place(phrase)
@@ -345,6 +415,8 @@ def _house(street: str, number: str, muns: set[str]) -> tuple[float, float, str,
     for r in rows:
         if skeleton(r[0]).replace(" ", "") == number:
             return r[1], r[2], r[0], True
+    if not number[:1].isdigit():
+        return None  # "бб" that OSM does not have: the whole street
     base = int(re.match(r"\d+", number).group(0))
     nums = [(int(m.group(0)), r) for r in rows if (m := re.match(r"\d+", r[0]))]
     same = [r for n, r in nums if n == base]

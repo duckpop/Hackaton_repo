@@ -1,6 +1,7 @@
 """From one free-text message to routed items: understand, locate, route, group, prioritise."""
 import json
 import math
+from concurrent.futures import ThreadPoolExecutor
 import re
 from datetime import datetime, timedelta, timezone
 
@@ -246,29 +247,74 @@ def _own_repeat(citizen_id: str, intent: dict, vec, at: datetime, incident_id: i
     return None
 
 
+_ADDRESS_SYSTEM = "\n".join([
+    "Од пораката на граѓанин извлечи ја адресата, ако ја има.",
+    "street: името на улицата, булеварот или патот, без зборовите „улица“, „ул.“, „бул.“, во основна форма "
+    "(„кај Даме Груев“ → „Даме Груев“). null ако нема улица.",
+    "number: куќниот број само со цифри и буква („дваесет и три“ → „23“, „седум б“ → „7б“); „бб“ ако пишува бб, "
+    "б.б. или без број; null ако нема.",
+    "place: градот, селото или населбата, ако се спомнати; null ако не.",
+    "Не измислувај: ако нешто не е напишано, врати null.",
+    'Одговори САМО со JSON: {"street": ..., "number": ..., "place": ...}',
+])
+_address_cache: dict[str, dict | None] = {}
+
+
+def extract_address(text: str) -> dict | None:
+    """Qwen4 reads the street, house number (also written in words, or "бб") and place out of free text,
+    so a road is found without "улица/ул." in front of it. About 0.5 s; None if the model is unavailable."""
+    key = text.strip()
+    if key in _address_cache:
+        return _address_cache[key]
+    out = mc.chat_json(_ADDRESS_SYSTEM, key, timeout=8)
+    res = None
+    if isinstance(out, dict):
+        res = {k: (str(out[k]).strip() if out.get(k) not in (None, "", "null") else None) for k in ("street", "number", "place")}
+    if len(_address_cache) > 500:
+        _address_cache.clear()
+    _address_cache[key] = res
+    return res
+
+
 def resolve_location(text: str, place_phrases: list[str], pin: tuple | None, source: str | None,
-                     citizen: dict) -> dict:
+                     citizen: dict, extracted: dict | None = None) -> dict:
     """Where the message is about, in this order: 1. a street (and house number) named in the text,
     2. a settlement, neighbourhood or municipality named in the text, 3. the map pin, 4. the account address.
     Returns {lat, lon, municipality, source, precise, exact, street, number, place, lines}."""
     pin_mun = geo.municipality_at(*pin) if pin else None
+    ex = dict(extracted or {})
+    if ex.get("street") and geo.is_place_name(ex["street"]) and \
+            not geo.exact_street_in(ex["street"], geo.city_group(pin_mun or citizen["municipality"])):
+        ex["place"], ex["street"] = ex.get("place") or ex["street"], None  # "патот за Сопиште": a village, not a street
+    if ex.get("place"):
+        place_phrases = place_phrases + [ex["place"]]
     place = geo.place_in_text(text, place_phrases, near=pin or citizen["home"])
     text_mun = place["municipality"] if place else None
     town = "centar" if not text_mun and geo.names_skopje(text) else None  # "во Скопје" points streets at Skopje
     hints = [m for m in (text_mun, town, pin_mun, citizen["municipality"]) if m]
     out = {"street": None, "number": None, "exact": False, "place": place["name"] if place else None, "lines": None}
+
+    # The street: from the text patterns and from the address model (which also reads numbers written in
+    # words and "бб"). When they disagree, the name that fits the words actually written wins.
     found = geo.street_in_text(text, place_phrases, prefer=geo.city_group(hints[0]))
+    model_number = geo.number_supported(geo.normalize_number(ex.get("number")), text)
+    model_name = geo.match_street(ex["street"], geo.city_group(hints[0])) if ex.get("street") else None
+    if model_name and (not found or (model_name != found[0]
+                                     and geo.text_fit(model_name, text) > geo.text_fit(found[0], text))):
+        found = (model_name, model_number or (found[1] if found else None))
+    elif found and not found[1] and model_number:
+        found = (found[0], model_number)
     if found and place and geo.skeleton(place["name"]) == geo._norm(found[0]):
         # The "place" was the street's own name (a neighbourhood called like the street): it is a street here.
         place, text_mun, out["place"] = None, None, None
         town = "centar" if geo.names_skopje(text) else None
         hints = [m for m in (town, pin_mun, citizen["municipality"]) if m]
-        found = geo.street_in_text(text, place_phrases, prefer=geo.city_group(hints[0])) or found
     if found:
         st = geo.locate_street(found[0], found[1], pin if pin_mun else None, hints)
         lat, lon = geo.round_point(st["lat"], st["lon"], exact=bool(st["number"]))
+        number = st["number"] or ("бб" if found[1] == geo.NO_NUMBER else None)
         return {**out, "lat": lat, "lon": lon, "municipality": st["municipality"], "precise": st["precise"],
-                "source": "address" if st["number"] else "street", "street": found[0], "number": st["number"],
+                "source": "address" if st["number"] else "street", "street": found[0], "number": number,
                 "exact": st["exact"], "lines": st["lines"]}
     if place:
         if pin_mun == text_mun:  # a pin inside the named place's municipality only sharpens the point
@@ -292,16 +338,19 @@ def submit(citizen_id: str, text: str, lat: float | None, lon: float | None, sou
     ts = at.isoformat(timespec="seconds")
     text = text.strip()
 
-    entities = mc.entities(text) if forced is None else []
-    if forced is not None:
-        items, method = forced, "seed"
-    else:
+    if forced is None:  # GLiNER and the address model run side by side
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            f_ents, f_addr = pool.submit(mc.entities, text), pool.submit(extract_address, text)
+            entities, extracted = f_ents.result(), f_addr.result()
         items, method = classify(text, entities)
+    else:
+        entities, extracted = [], None
+        items, method = forced, "seed"
 
     place_phrases = [e["text"] for e in entities or [] if e["label"] in
                      ("location", "street", "neighbourhood", "municipality")]
     loc = resolve_location(text, place_phrases, (lat, lon) if lat is not None and lon is not None else None,
-                           source, citizen)
+                           source, citizen, extracted)
     lat, lon, municipality, loc_source, precise = loc["lat"], loc["lon"], loc["municipality"], loc["source"], loc["precise"]
 
     if not items:

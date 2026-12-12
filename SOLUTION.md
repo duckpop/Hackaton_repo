@@ -11,34 +11,33 @@ A working pilot for all 80 municipalities of North Macedonia with 4 kinds of ins
 
 ## 3. Data
 - From OpenStreetMap (ODbL): boundaries of all 80 municipalities, about 2,000 settlements, 3,450 named streets and 14,000 house-number addresses. Stored in the app: citizens' text never goes to an outside geocoder.
-- Demo citizens (with fictional phone numbers and addresses), institutions, reports and form templates written by the team. No real personal data is used.
+- Demo citizens, institutions, reports and form templates written by the team. No real personal data.
 
 ## 4. Models (VEZILKA LiteLLM gateway)
 - **gliner-ner:** extracts locations, streets, dates and durations.
 - **qwen3-embedding-0.6b:** decides the request type first, clause by clause, with place names removed. It also groups duplicate reports.
-- **whisper:** speech to text for the microphone button.
-- **qwen4-5** (thinking off): the last resort, only when the embeddings are unsure, for example several requests in one sentence. On our test set, 18 of 23 messages never reach it.
+- **whisper:** speech to text; recording stops after 2 s of silence.
+- **qwen4-5** (thinking off): reads the street and house number (also in words, or „бб“) for fuzzy matching against OSM, and classifies only when embeddings are unsure (18 of 23 test messages never need it).
 
 ## 5. How it is built
 FastAPI + SQLite, plain HTML/JS with Leaflet, one Docker Compose service on RepoRun. The pipeline per message:
-1. Find the entities (GLiNER).
-2. Classify the message (embeddings, with Qwen4 only when unsure).
-3. Find the location, in this order: an address or street named in the text, a settlement or municipality named in the text, the map pin, then the address on the citizen's account. The map shows it while typing: an address as an exact pin, a street along its whole length.
-4. Look up the municipality from the point.
-5. Route to the responsible institution.
-6. For issues, merge with an open incident when meaning (similarity ≥ 0.60, place words removed), distance (≤ 1.5 km) and time (≤ 48 h) all match. One account cannot repeat its own report or open request; limit 5 messages per 10 minutes.
-7. Priority is the number of distinct citizens reporting the same problem. Thirty messages become one entry whose priority was raised thirty times (2 = medium, 5 = high, 10 = critical).
+1. Find entities and the address (GLiNER, Qwen4), then classify.
+2. Find the location, in this order: an address or street named in the text, a settlement or municipality named in the text, the map pin, then the address on the citizen's account. The map shows it while typing: an address as an exact pin, a street along its whole length.
+3. Route by the municipality of the point.
+4. For issues, merge with an open incident when meaning (similarity ≥ 0.60, place words removed), distance (≤ 1.5 km) and time (≤ 48 h) all match. One account cannot repeat its own report or open request; limit 5 messages per 10 minutes.
+5. Priority is the number of distinct citizens reporting the same problem. Thirty messages become one entry (2 = medium, 5 = high, 10 = critical).
 
 **Two windows:**
-- **Citizen window (`/`):** write a message, see status and answers.
-- **Institution window (`/institucija`):** strict scopes.
+- **Citizen window (`/`):** write or speak a message, see status and answers, delete finished ones.
+- **Institution window (`/institucija`):** sort by priority or age; strict scopes.
   - Water utilities see water issues in their own area (Skopje's utility for the city, elsewhere each municipality's ЈКП). EVN sees electricity country-wide.
-  - A municipality sees municipal and water issues inside its borders, but acts only on municipal ones. Electricity (EVN) is a separate national company, so municipalities don't see it.
-  - Personal requests are visible only to the institution they were sent to.
-  - Reporter names are hidden from institutions that are not responsible.
+  - A municipality sees municipal and water issues inside its borders, but acts only on municipal ones. EVN is national, so municipalities don't see it.
+    - Personal requests and reporter names are visible only to the responsible institution.
   - When one message covers several institutions, each sees only its own part.
 
-**Hidden reports:** a checkbox sends a report that expects no reply and never appears in the citizen's own list, for cases like domestic violence or "just letting you know". Domestic violence goes only to МВР: it is always urgent, never merged with other reports, and never shown to the municipality. The app shows 112 and 192.
+**Voice account** for blind users: a beep before listening, and the text is read back for checking.
+
+**Hidden reports:** a checkbox sends a report that expects no reply and never appears in the citizen's own list, e.g. domestic violence. Domestic violence goes only to МВР: it is always urgent, never merged with other reports, and never shown to the municipality. The app shows 112 and 192.
 
 **Trustworthy AI:**
 - A person answers every personal request.

@@ -82,6 +82,7 @@ $("send").onclick = async () => {
 
 let lastItems = [], lastKey = null, bannerTimer = null;
 function showBanner(title, detail, kind) {
+  speak(`${title.replace("✓", "")}. ${detail || ""}`);
   let b = $("banner");
   if (!b) { b = document.createElement("div"); b.id = "banner"; b.setAttribute("role", "status"); b.setAttribute("aria-live", "polite"); document.body.appendChild(b);
     b.onclick = () => b.classList.remove("show"); }
@@ -98,15 +99,16 @@ function drawLocation(r, layer, final) {
   layer.clearLayers();
   const color = final ? "#b3261e" : "#1f6feb";
   const label = (final ? "Тука е заведено: " : "Препознаено: ") +
-    (streetLabel(r) || r.place || r.municipality_name || "") + (r.house_number && !r.exact ? " (најблиску)" : "");
+    (streetLabel(r) || r.place || r.municipality_name || "") + ((r.location_source || r.source) === "address" && !r.exact ? " (најблиску)" : "");
   let bounds = null;
+  const isAddr = (r.location_source || r.source) === "address";  // a known house: a pin; else the whole street
   if (r.street_lines || r.lines) {
     const lines = r.street_lines || r.lines;
-    const pl = L.polyline(lines, { color, weight: r.house_number ? 4 : 7, opacity: r.house_number ? 0.45 : 0.75, dashArray: final ? null : "8 6" }).addTo(layer);
+    const pl = L.polyline(lines, { color, weight: isAddr ? 4 : 7, opacity: isAddr ? 0.45 : 0.75, dashArray: final ? null : "8 6" }).addTo(layer);
     bounds = pl.getBounds();
-    if (!r.house_number) pl.bindTooltip(label, { sticky: true });
+    if (!isAddr) pl.bindTooltip(label, { sticky: true });
   }
-  if (r.house_number) {
+  if (isAddr) {
     L.marker([r.lat, r.lon], { title: label, opacity: final ? 1 : 0.8 }).addTo(layer).bindTooltip(label).openTooltip();
     map.setView([r.lat, r.lon], 17);
   } else if (bounds) {
@@ -143,7 +145,7 @@ async function runPreview() {
     placed.clearLayers();
     drawLocation(r, preview, false);
     const what = r.source === "address" ? `адреса ${streetLabel(r)}${r.exact ? "" : " (најблискиот познат број)"}`
-      : r.source === "street" ? `улица ${r.street} (цела улица)` : r.place || r.municipality_name;
+      : r.source === "street" ? `улица ${streetLabel(r)} (цела улица)` : r.place || r.municipality_name;
     $("locinfo").innerHTML = `📍 Препознаено во текстот: <b>${esc(what)}</b>, Општина ${esc(r.municipality_name)}`;
   } else {
     preview.clearLayers();
@@ -153,7 +155,12 @@ async function runPreview() {
 $("text").addEventListener("input", schedulePreview);
 function showProfile(me) {
   if (me.home) map.setView(me.home, 14);
-  $("profile").innerHTML = `Сметка: <b>${esc(me.name)}</b> · ${esc(me.address)}, ${esc(me.municipality)} · ${esc(me.phone)}`;
+  voiceMode = !!me.voice;
+  document.body.classList.toggle("voice-mode", voiceMode);
+  if (voiceMode) $("mic").focus();
+  $("profile").innerHTML = `Сметка: <b>${esc(me.name)}</b> · ${esc(me.address)}, ${esc(me.municipality)} · ${esc(me.phone)}` +
+    (me.voice ? `<div class="voice-note">🔊 Говорен режим: притиснете го микрофонот (или Enter), почекајте звучен сигнал и кажете што ви треба.
+      Снимањето запира само по 2 секунди тишина, а текстот ви се чита за проверка.</div>` : "");
 }
 function renderResult(r) {
   if (!r.items.length) { $("result").innerHTML = `<div class="entry">${esc(r.message)}</div>`; return; }
@@ -183,7 +190,8 @@ async function loadItems() {
     <div class="entry">
       <div class="head"><div><h3>${esc(it.title)}</h3>
         <div class="meta muted">${esc(it.institution)}${it.municipality ? " · " + esc(it.municipality) : ""} · ${when(it.created_at)}</div></div>
-        <span class="pill ${it.status}">${esc(it.status_label)}</span></div>
+        <div class="row"><span class="pill ${it.status}">${esc(it.status_label)}</span>
+          ${["resolved", "done", "rejected", "instant"].includes(it.status) ? trashButton(`/api/my/items/${it.id}`, it.title) : ""}</div></div>
       <p class="quote">${esc(it.text)}</p>
       ${it.incident && it.incident.reports > 1 ? `<div class="meta muted">Уште ${it.incident.reports - 1} граѓани го пријавија истиот проблем.</div>` : ""}
       ${it.template_url ? `<div class="meta"><a href="${it.template_url}" target="_blank">Отвори образец и упатство →</a></div>` : ""}
@@ -192,6 +200,7 @@ async function loadItems() {
         <div class="row end"><button class="primary small" onclick="sendReply(${it.id})">Одговори</button></div></div>` : ""}
     </div>`).join("");
 }
+function afterDelete() { lastKey = null; loadItems(); }
 async function sendReply(id) {
   const ta = document.querySelector(`#items textarea[data-id="${id}"]`);
   if (!ta.value.trim()) return;
@@ -206,15 +215,72 @@ const MIC_ICONS = {
   rec: `<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2.5" class="fill"/></svg>`,
   busy: `<svg viewBox="0 0 24 24" aria-hidden="true" class="spin"><path d="M12 3a9 9 0 1 0 9 9"/></svg>`,
 };
-let micLevel = null;  // animation frame that drives the sound-level ring while recording
-function watchLevel(stream) {
+// ---- Voice account helpers: beep before listening, read the text back after ----
+let voiceMode = false, audioCtx = null;
+function beep(freq = 880, ms = 180, times = 1) {
+  audioCtx ||= new (window.AudioContext || window.webkitAudioContext)();
+  const ctx = audioCtx; let t = ctx.currentTime + 0.02;
+  for (let k = 0; k < times; k++) {
+    const o = ctx.createOscillator(), g = ctx.createGain();
+    o.type = "sine"; o.frequency.value = freq; o.connect(g); g.connect(ctx.destination);
+    g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(0.35, t + 0.02);
+    g.gain.exponentialRampToValueAtTime(0.0001, t + ms / 1000);
+    o.start(t); o.stop(t + ms / 1000 + 0.02); t += ms / 1000 + 0.08;
+  }
+  return new Promise((r) => setTimeout(r, (t - ctx.currentTime) * 1000 + 30));
+}
+function pickVoice() {
+  const vs = speechSynthesis.getVoices();
+  for (const lang of ["mk", "sr", "bg", "ru", "hr", "bs"]) {  // Macedonian first, then voices that read Cyrillic
+    const v = vs.find((x) => x.lang.toLowerCase().startsWith(lang));
+    if (v) return v;
+  }
+  return null;
+}
+let currentAudio = null;
+async function speak(text) {
+  if (!voiceMode || !text) return;
+  if (currentAudio) { currentAudio.pause(); currentAudio = null; }
+  speechSynthesis?.cancel();
+  try {  // the gateway's Macedonian TTS when it works, otherwise the browser's own voice
+    const res = await fetch("/api/speak", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ text }) });
+    if (res.ok) {
+      currentAudio = new Audio(URL.createObjectURL(await res.blob()));
+      await currentAudio.play();
+      return new Promise((r) => { currentAudio.onended = r; });
+    }
+  } catch (e) { /* fall back below */ }
+  if (!window.speechSynthesis) return;
+  return new Promise((r) => {
+    const u = new SpeechSynthesisUtterance(text), v = pickVoice();
+    u.lang = v ? v.lang : "mk-MK"; if (v) u.voice = v; u.rate = 0.95;
+    u.onend = r; u.onerror = r; speechSynthesis.speak(u);
+  });
+}
+if (window.speechSynthesis) speechSynthesis.onvoiceschanged = () => {};
+
+// ---- Recording: stops by itself after 2 s of silence once speech was heard ----
+const SILENCE_MS = 2000, NO_SPEECH_MS = 8000, QUIET = "Тишина… завршувам за момент";
+let micLevel = null;
+function watchLevel(stream, onSilence) {
   const ctx = new (window.AudioContext || window.webkitAudioContext)(), an = ctx.createAnalyser();
-  ctx.createMediaStreamSource(stream).connect(an); an.fftSize = 512;
-  const buf = new Uint8Array(an.fftSize);
+  ctx.createMediaStreamSource(stream).connect(an); an.fftSize = 1024;
+  const buf = new Uint8Array(an.fftSize), t0 = performance.now(), floor = [];
+  let heardMs = 0, lastVoice = 0, last = t0, fired = false;
   const tick = () => {
     an.getByteTimeDomainData(buf);
-    let peak = 0; for (const v of buf) peak = Math.max(peak, Math.abs(v - 128));
-    $("mic").style.setProperty("--level", Math.min(1, peak / 50).toFixed(2));
+    let sum = 0, peak = 0;
+    for (const v of buf) { const x = (v - 128) / 128; sum += x * x; peak = Math.max(peak, Math.abs(x)); }
+    const rms = Math.sqrt(sum / buf.length), now = performance.now(), dt = now - last; last = now;
+    if (now - t0 < 300) floor.push(rms);  // the first 300 ms set the room's noise level
+    // The quietest moment of the first 300 ms is the room's noise (capped, in case speech starts at once).
+    const noise = floor.length ? Math.min(...floor) : 0.01;
+    const voiced = now - t0 >= 300 && rms > Math.max(0.02, Math.min(noise * 3, 0.05));
+    if (voiced) { heardMs += dt; lastVoice = now; }
+    $("mic").style.setProperty("--level", Math.min(1, peak * 2.5).toFixed(2));
+    if (!fired && heardMs > 250 && now - lastVoice > SILENCE_MS) { fired = true; onSilence("silence"); }
+    else if (!fired && heardMs <= 250 && now - t0 > NO_SPEECH_MS) { fired = true; onSilence("nothing"); }
+    else if (heardMs > 250 && now - lastVoice > 600 && $("micinfo").textContent !== QUIET) $("micinfo").textContent = QUIET;
     micLevel = requestAnimationFrame(tick);
   };
   tick();
@@ -233,32 +299,40 @@ async function startRec() {
   if (!navigator.mediaDevices || !window.MediaRecorder) return micState("idle", "Вашиот прелистувач не поддржува снимање глас.");
   let stream;
   try { stream = await navigator.mediaDevices.getUserMedia({ audio: true }); }
-  catch (e) { return micState("idle", "Нема пристап до микрофонот. Дозволете го во прелистувачот."); }
+  catch (e) { micState("idle", "Нема пристап до микрофонот. Дозволете го во прелистувачот."); return speak("Нема пристап до микрофонот."); }
+  if (voiceMode) { micState("busy", "Почнете да зборувате по звучниот сигнал."); await beep(880, 220); }  // beep, then listen
   const type = ["audio/webm;codecs=opus", "audio/webm", "audio/ogg;codecs=opus", "audio/mp4"].find((t) => MediaRecorder.isTypeSupported(t)) || "";
   rec = new MediaRecorder(stream, type ? { mimeType: type } : undefined);
-  const stopLevel = watchLevel(stream);
+  let why = "button";
+  const stopLevel = watchLevel(stream, (reason) => { why = reason; if (rec && rec.state === "recording") rec.stop(); });
   recChunks = [];
   rec.ondataavailable = (e) => e.data.size && recChunks.push(e.data);
   rec.onstop = async () => {
     stream.getTracks().forEach((t) => t.stop()); clearInterval(recTimer); stopLevel();
     const blob = new Blob(recChunks, { type: rec.mimeType || "audio/webm" }); rec = null;
+    if (voiceMode) beep(660, 110, 2);  // two short beeps: stopped listening
+    if (why === "nothing") { micState("idle", "Не слушнавме ништо. Обидете се повторно."); return speak("Не слушнав ништо. Притиснете го микрофонот и обидете се повторно."); }
     micState("busy", "Се препознава говорот…");
     try {
       const fd = new FormData(); fd.append("file", blob, "speech");
       const res = await fetch("/api/transcribe", { method: "POST", body: fd });
       const r = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(r.error || r.detail || "Говорот не може да се препознае.");
-      if (!r.text) return micState("idle", "Не слушнавме ништо. Обидете се повторно.");
-      const t = $("text"); t.value = (t.value.trim() ? t.value.trim() + " " : "") + r.text; t.focus();
+      if (!r.text) { micState("idle", "Не слушнавме ништо. Обидете се повторно."); return speak("Не слушнав ништо. Обидете се повторно."); }
+      const t = $("text"); t.value = (t.value.trim() ? t.value.trim() + " " : "") + r.text;
+      t.dispatchEvent(new Event("input"));  // refresh the location preview
       micState("idle", "Проверете го текстот и притиснете Испрати.");
-    } catch (e) { micState("idle", e.message); }
+      if (voiceMode) {
+        $("send").focus();
+        await speak(`Го запишав следното: ${t.value}. Ако е точно, притиснете Испрати. За да снимите повторно, притиснете го микрофонот.`);
+      } else t.focus();
+    } catch (e) { micState("idle", e.message); speak(e.message); }
   };
   rec.start(); recStart = Date.now();
-  micState("rec", "Се снима… 0 s (притиснете повторно за крај)");
+  micState("rec", voiceMode ? "Слушам… зборувајте. Запирам сам по 2 секунди тишина." : "Слушам… запирам сам по 2 s тишина (или притиснете за крај)");
   recTimer = setInterval(() => {
     const s = Math.round((Date.now() - recStart) / 1000);
     if (s >= MAX_REC_S) return rec && rec.stop();
-    $("micinfo").textContent = `Се снима… ${s} s (притиснете повторно за крај)`;
   }, 500);
 }
 $("mic").onclick = () => (rec ? rec.stop() : startRec());

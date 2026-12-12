@@ -28,3 +28,22 @@ function baseMap(el, zoom = 12) {
     attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>' }).addTo(map);
   return map;
 }
+
+// Delete a finished item: a trash button that asks for confirmation in place first.
+const TRASH_SVG = `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M9.5 7V4.5h5V7M6.5 7l1 13h9l1-13M10 11v6M14 11v6"/></svg>`;
+const trashButton = (url, what) =>
+  `<button class="trash" type="button" title="Избриши" aria-label="Избриши ${esc(what)}" onclick="event.stopPropagation(); askDelete(this, '${url}')">${TRASH_SVG}</button>`;
+function askDelete(btn, url) {
+  const box = document.createElement("span");
+  box.className = "confirm-del"; box.onclick = (e) => e.stopPropagation();
+  box.innerHTML = `<span>Да се избрише од листата? Не може да се врати.</span>
+    <button type="button" class="small danger">Избриши</button><button type="button" class="small">Откажи</button>`;
+  const [yes, no] = box.querySelectorAll("button");
+  no.onclick = () => box.replaceWith(btn);
+  yes.onclick = async () => {
+    yes.disabled = true;
+    try { await api(url, { method: "DELETE" }); if (typeof afterDelete === "function") afterDelete(); }
+    catch (e) { alert(e.message); box.replaceWith(btn); }
+  };
+  btn.replaceWith(box); yes.focus();
+}

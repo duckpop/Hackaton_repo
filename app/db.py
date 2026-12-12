@@ -46,9 +46,13 @@ CREATE INDEX IF NOT EXISTS messages_incident ON messages(incident_id);
 with lock:
     _conn.executescript(SCHEMA)
     # Hidden reports: no reply expected, never listed to the citizen. Added after launch, so migrate.
-    if "hidden" not in {r[1] for r in _conn.execute("PRAGMA table_info(items)")}:
-        _conn.execute("ALTER TABLE items ADD COLUMN hidden INTEGER NOT NULL DEFAULT 0")
-        _conn.commit()
+    # Later columns, added in place on an existing database: hidden reports, and finished items a
+    # citizen or an institution removed from its own list (the other side keeps its record).
+    for table, col in (("items", "hidden"), ("items", "citizen_deleted"), ("items", "inst_deleted"),
+                       ("incidents", "deleted")):
+        if col not in {r[1] for r in _conn.execute(f"PRAGMA table_info({table})")}:
+            _conn.execute(f"ALTER TABLE {table} ADD COLUMN {col} INTEGER NOT NULL DEFAULT 0")
+    _conn.commit()
 
 
 def now() -> str:

@@ -362,3 +362,4 @@ def http_error(_: Request, exc: HTTPException):
 def startup():
     import seed
     seed.run()
+    pipeline.intent_prototypes()  # warm up, so the first citizen does not wait for it

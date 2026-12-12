@@ -33,10 +33,13 @@ def _post(path: str, body: dict, timeout: float) -> dict | None:
 
 
 def embed(texts: list[str]) -> list[list[float]] | None:
-    out = _post("/embeddings", {"model": EMBED_MODEL, "input": texts}, timeout=30)
-    if not out:
-        return None
-    return [d["embedding"] for d in sorted(out["data"], key=lambda d: d["index"])]
+    vecs = []
+    for k in range(0, len(texts), 64):
+        out = _post("/embeddings", {"model": EMBED_MODEL, "input": texts[k:k + 64]}, timeout=30)
+        if not out:
+            return None
+        vecs += [d["embedding"] for d in sorted(out["data"], key=lambda d: d["index"])]
+    return vecs
 
 
 NER_LABELS = ["location", "street", "neighbourhood", "municipality", "date", "duration", "document"]
@@ -49,7 +52,8 @@ def entities(text: str) -> list[dict] | None:
         return None
     try:
         ents = json.loads(out["choices"][0]["message"]["content"])["entities"]
-        return [{"text": e["text"], "label": e["label"], "score": round(e["score"], 2)} for e in ents]
+        return [{"text": e["text"], "label": e["label"], "score": round(e["score"], 2),
+                 "start": e["start"], "end": e["end"]} for e in ents]
     except Exception as e:  # noqa: BLE001
         log.warning("bad NER reply: %s", e)
         return None

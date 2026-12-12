@@ -2,6 +2,7 @@ const $ = (id) => document.getElementById(id);
 const map = baseMap("map", 12);
 const markers = L.layerGroup().addTo(map);
 let geo = null, area = null, me = null, tab = "issues", openId = null, incidents = [], requests = [];
+const showAll = new Set();
 const COLORS = { critical: "#b3261e", high: "#d1491f", medium: "#c98a00", low: "#6b7280" };
 const SCOPE = {
   water: "Ги гледате проблемите со вода во сите општини и барањата испратени до вас.",
@@ -73,10 +74,11 @@ function renderIssues() {
     return `<div class="entry clickable ${open ? "open" : ""} ${i.can_act ? "" : "viewonly"}" onclick="toggle(event, ${i.id})">
       <div class="head"><div><h3>${esc(i.title)}</h3>
         <div class="meta muted">${esc(i.type)} · ${esc(i.municipality)} · ${i.priority.reports} ${i.priority.reports === 1 ? "граѓанин" : "граѓани"} · ${when(i.last_report_at)}</div></div>
-        <div class="row">${resolved ? "" : `<span class="prio ${i.priority.level}">${esc(i.priority.label)}</span>`}<span class="pill ${i.status}">${esc(i.status_label)}</span></div></div>
+        <div class="row">${resolved ? "" : `<span class="prio ${i.priority.level}" title="${esc(i.priority.why)}">${esc(i.priority.label)} · ×${i.priority.reports}</span>`}<span class="pill ${i.status}">${esc(i.status_label)}</span></div></div>
       ${i.can_act ? "" : `<div class="meta"><span class="chip">Само преглед · надлежно: ${esc(i.responsible)}</span></div>`}
-      ${open ? `<div class="meta muted">Приоритет ${i.priority.score}: ${esc(i.priority.why)}</div>
-        ${i.reports.map((r) => `<p class="quote">${esc(r.text)}<br><span class="muted">${esc(r.by)} · ${when(r.at)}</span></p>`).join("")}
+      ${open ? `<div class="meta muted">${esc(i.priority.why)}</div>
+        ${(showAll.has(i.id) ? i.reports : i.reports.slice(0, 1)).map((r) => `<p class="quote">${esc(r.text)}<br><span class="muted">${esc(r.by)} · ${when(r.at)}</span></p>`).join("")}
+        ${i.reports.length > 1 ? `<button class="small" style="margin-top:6px" onclick="event.stopPropagation(); showAll.has(${i.id}) ? showAll.delete(${i.id}) : showAll.add(${i.id}); render()">${showAll.has(${i.id}) ? "Скриј ги другите пријави" : `+ уште ${i.reports.length - 1} пријави за истиот проблем`}</button>` : ""}
         ${timelineHtml(i.timeline)}
         ${i.can_act ? `<div class="actions" onclick="event.stopPropagation()">
           <textarea id="msg-${i.id}" placeholder="Порака до сите граѓани што го пријавиле (по избор)"></textarea>

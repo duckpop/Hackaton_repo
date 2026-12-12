@@ -15,18 +15,18 @@ A working pilot for Skopje's 10 municipalities with 4 institutions (water utilit
 
 ## 4. Models (VEZILKA LiteLLM gateway)
 - **gliner-ner:** extracts locations, streets, dates and durations.
-- **qwen4-5** (thinking off, about 1 s per message): chooses the request types; one message can contain several.
-- **qwen3-embedding-0.6b:** groups duplicate reports, and is the fallback classifier.
+- **qwen3-embedding-0.6b:** decides the request type first, clause by clause, with place names removed. It also groups duplicate reports.
+- **qwen4-5** (thinking off): the last resort, only when the embeddings are unsure, for example several requests in one sentence. On our test set, 18 of 23 messages never reach it.
 
 ## 5. How it is built
 FastAPI + SQLite, plain HTML/JS with Leaflet, one Docker Compose service on RepoRun. The pipeline per message:
 1. Find the entities (GLiNER).
-2. Classify the message (Qwen4).
+2. Classify the message (embeddings, with Qwen4 only when unsure).
 3. Find the location: map pin first, then a place named in the text.
 4. Look up the municipality from the point.
 5. Route to the responsible institution.
 6. For issues, merge with an open incident when meaning (embedding similarity ≥ 0.55), distance (≤ 1.5 km) and time (≤ 48 h) all match.
-7. Compute priority from the service's importance, the number of distinct reporters and how recent the reports are.
+7. Priority is the number of distinct citizens reporting the same problem. Thirty messages become one entry whose priority was raised thirty times (2 = medium, 5 = high, 10 = critical).
 
 **Two windows:**
 - **Citizen window (`/`):** write a message, see status and answers.

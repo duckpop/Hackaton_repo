@@ -3,6 +3,7 @@ const map = baseMap("map", 12);
 const markers = L.layerGroup().addTo(map);
 let geo = null, area = null, me = null, tab = "issues", openId = null, incidents = [], requests = [];
 const showAll = new Set();
+let lastKey = null;
 const COLORS = { critical: "#b3261e", high: "#d1491f", medium: "#c98a00", low: "#6b7280" };
 const SCOPE = {
   water: "Ги гледате проблемите со вода во сите општини и барањата испратени до вас.",
@@ -23,7 +24,7 @@ async function init() {
 $("account").onchange = async (e) => {
   if (!e.target.value) return;
   me = await api("/api/login", { method: "POST", body: JSON.stringify({ role: "institution", id: e.target.value }) });
-  openId = null; onAccount();
+  openId = null; lastKey = null; onAccount();
 };
 function onAccount() {
   $("scope").textContent = SCOPE[me.kind] || "";
@@ -37,9 +38,14 @@ $("tab-issues").onclick = () => { tab = "issues"; openId = null; render(); };
 $("tab-requests").onclick = () => { tab = "requests"; openId = null; render(); };
 
 async function load() {
-  try { [incidents, requests] = await Promise.all([api("/api/inst/incidents"), api("/api/inst/requests")]); }
+  let fresh;
+  try { fresh = await Promise.all([api("/api/inst/incidents"), api("/api/inst/requests")]); }
   catch (e) { return; }
+  const key = JSON.stringify(fresh);
   $("refreshed").textContent = "освежено " + new Date().toLocaleTimeString("mk-MK", { hour: "2-digit", minute: "2-digit" });
+  if (key === lastKey) return; // nothing changed: keep the page as the user left it
+  lastKey = key;
+  [incidents, requests] = fresh;
   const activeIssues = incidents.filter((i) => i.can_act && i.status !== "resolved").length;
   const openReq = requests.filter((r) => ["sent", "in_review"].includes(r.status)).length;
   $("n-issues").textContent = activeIssues ? `(${activeIssues})` : "";
@@ -78,7 +84,7 @@ function renderIssues() {
       ${i.can_act ? "" : `<div class="meta"><span class="chip">Само преглед · надлежно: ${esc(i.responsible)}</span></div>`}
       ${open ? `<div class="meta muted">${esc(i.priority.why)}</div>
         ${(showAll.has(i.id) ? i.reports : i.reports.slice(0, 1)).map((r) => `<p class="quote">${esc(r.text)}<br><span class="muted">${esc(r.by)} · ${when(r.at)}</span></p>`).join("")}
-        ${i.reports.length > 1 ? `<button class="small" style="margin-top:6px" onclick="event.stopPropagation(); showAll.has(${i.id}) ? showAll.delete(${i.id}) : showAll.add(${i.id}); render()">${showAll.has(${i.id}) ? "Скриј ги другите пријави" : `+ уште ${i.reports.length - 1} пријави за истиот проблем`}</button>` : ""}
+        ${i.reports.length > 1 ? `<button class="small" style="margin-top:6px" onclick="event.stopPropagation(); toggleReports(${i.id})">${showAll.has(i.id) ? "Скриј ги другите пријави" : `+ уште ${i.reports.length - 1} пријави за истиот проблем`}</button>` : ""}
         ${timelineHtml(i.timeline)}
         ${i.can_act ? `<div class="actions" onclick="event.stopPropagation()">
           <textarea id="msg-${i.id}" placeholder="Порака до сите граѓани што го пријавиле (по избор)"></textarea>
@@ -119,16 +125,19 @@ async function renderMvr() {
       <a href="/api/templates/${c.id}" target="_blank">Отвори образец →</a></div></div>`).join("");
 }
 
+function toggleReports(id) { showAll.has(id) ? showAll.delete(id) : showAll.add(id); render(); }
 function toggle(ev, id) {
   if (ev.target.closest("a, button, textarea, input")) return;
   openId = openId === id ? null : id; render();
   if (openId !== null && typeof id === "number") { const i = incidents.find((x) => x.id === id); if (i) map.setView([i.lat, i.lon], Math.max(map.getZoom(), 14)); }
 }
 async function setIssue(id, status) {
+  lastKey = null;
   try { await api(`/api/inst/incidents/${id}/status`, { method: "POST", body: JSON.stringify({ status, text: $(`msg-${id}`)?.value || null }) }); await load(); render(); }
   catch (e) { alert(e.message); }
 }
 async function setReq(id, status) {
+  lastKey = null;
   const fd = new FormData();
   fd.append("status", status); fd.append("text", $(`rmsg-${id}`).value);
   const f = $(`rfile-${id}`).files[0]; if (f) fd.append("file", f);

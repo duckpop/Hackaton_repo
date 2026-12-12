@@ -35,7 +35,7 @@ async function loadAccounts() {
 $("account").onchange = async (e) => {
   if (!e.target.value) return;
   await api("/api/login", { method: "POST", body: JSON.stringify({ role: "citizen", id: e.target.value }) });
-  $("result").innerHTML = ""; loadItems();
+  $("result").innerHTML = ""; lastKey = null; lastItems = []; loadItems();
 };
 
 $("send").onclick = async () => {
@@ -54,7 +54,7 @@ $("send").onclick = async () => {
   finally { $("send").disabled = false; $("send").textContent = "Испрати"; }
 };
 
-let lastItems = [];
+let lastItems = [], lastKey = null;
 function renderResult(r) {
   if (!r.items.length) { $("result").innerHTML = `<div class="entry">${esc(r.message)}</div>`; return; }
   const byId = Object.fromEntries(lastItems.map((i) => [i.id, i]));
@@ -69,8 +69,12 @@ function renderResult(r) {
 }
 
 async function loadItems() {
-  try { lastItems = await api("/api/my/items"); } catch (e) { return; }
+  let fresh;
+  try { fresh = await api("/api/my/items"); } catch (e) { return; }
   $("refreshed").textContent = "освежено " + new Date().toLocaleTimeString("mk-MK", { hour: "2-digit", minute: "2-digit" });
+  const key = JSON.stringify(fresh);
+  if (key === lastKey && lastItems.length) return; // nothing changed: do not redraw
+  lastKey = key; lastItems = fresh;
   if (!lastItems.length) { $("items").innerHTML = `<div class="empty">Сè уште немате пријави или барања.</div>`; return; }
   const open = new Set([...document.querySelectorAll("#items textarea")].filter((t) => t.value).map((t) => t.dataset.id));
   if (open.size) return; // do not wipe a reply being typed

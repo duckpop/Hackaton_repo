@@ -1,6 +1,7 @@
 const $ = (id) => document.getElementById(id);
 const map = baseMap("map", 12);
-let pin = null, pinSource = null, placed = null;
+let pin = null, pinSource = null;
+const placed = L.layerGroup().addTo(map), preview = L.layerGroup().addTo(map);
 
 fetch("/api/geo/municipalities").then((r) => r.json()).then((g) =>
   L.geoJSON(g, { style: { color: "#5b6475", weight: 1, fillOpacity: 0.03 } }).addTo(map));
@@ -8,7 +9,7 @@ fetch("/api/geo/municipalities").then((r) => r.json()).then((g) =>
 function setPin(latlng, source) {
   if (pin) pin.setLatLng(latlng); else pin = L.marker(latlng, { draggable: true }).addTo(map);
   pin.off("dragend").on("dragend", () => { pinSource = "pin"; showPin(); });
-  pinSource = source; showPin();
+  pinSource = source; showPin(); lastPreviewText = ""; schedulePreview();
 }
 function showPin() {
   const p = pin.getLatLng();
@@ -65,7 +66,7 @@ $("send").onclick = async () => {
         (to.length ? "до: " + to.join(", ") : "") + (merged ? " · споено со постоечка пријава" : ""), "ok");
     } else showBanner("Не е испратено", r.message || "Не разбравме што пријавувате. Опишете го попрецизно.", "warn");
     if (r.sensitive) $("emergency").hidden = false;
-    if (r.lat && r.items.length) { placed && map.removeLayer(placed); placed = L.circleMarker([r.lat, r.lon], { radius: 9, color: "#b3261e" }).addTo(map).bindTooltip("Тука е заведено").openTooltip(); }
+    if (r.lat && r.items.length) { preview.clearLayers(); $("locinfo").textContent = ""; drawLocation(r, placed, true); }
     if (r.items.length) $("text").value = "";
   } catch (e) { $("error").textContent = e.message; showBanner("Не е испратено", e.message, "err"); }
   finally { $("send").disabled = false; $("send").textContent = "Испрати"; }
@@ -81,8 +82,69 @@ function showBanner(title, detail, kind) {
   void b.offsetWidth; b.classList.add("show");
   clearTimeout(bannerTimer); bannerTimer = setTimeout(() => b.classList.remove("show"), kind === "ok" ? 7000 : 10000);
 }
-const LOC = { street: "улица од текстот", text: "од текстот", pin: "од пинот", browser: "од пинот", account: "од адресата на сметката" };
+const LOC = { address: "адреса од текстот", street: "улица од текстот", text: "место од текстот", pin: "од пинот", browser: "од пинот", account: "од адресата на сметката" };
+const streetLabel = (r) => r.street ? `${r.street}${r.house_number ? " " + r.house_number : ""}` : "";
+
+// Draws where a message is located: the house as a pin, a street as its whole length, else a circle.
+function drawLocation(r, layer, final) {
+  layer.clearLayers();
+  const color = final ? "#b3261e" : "#1f6feb";
+  const label = (final ? "Тука е заведено: " : "Препознаено: ") +
+    (streetLabel(r) || r.place || r.municipality_name || "") + (r.house_number && !r.exact ? " (најблиску)" : "");
+  let bounds = null;
+  if (r.street_lines || r.lines) {
+    const lines = r.street_lines || r.lines;
+    const pl = L.polyline(lines, { color, weight: r.house_number ? 4 : 7, opacity: r.house_number ? 0.45 : 0.75, dashArray: final ? null : "8 6" }).addTo(layer);
+    bounds = pl.getBounds();
+    if (!r.house_number) pl.bindTooltip(label, { sticky: true });
+  }
+  if (r.house_number) {
+    L.marker([r.lat, r.lon], { title: label, opacity: final ? 1 : 0.8 }).addTo(layer).bindTooltip(label).openTooltip();
+    map.setView([r.lat, r.lon], 17);
+  } else if (bounds) {
+    map.fitBounds(bounds, { padding: [30, 30], maxZoom: 17 });
+    L.popup({ closeButton: false, autoClose: false, closeOnClick: false, className: "loc-pop" }).setLatLng([r.lat, r.lon]).setContent(esc(label)).addTo(layer);
+  } else if (final) {
+    L.circleMarker([r.lat, r.lon], { radius: 9, color }).addTo(layer).bindTooltip(label).openTooltip();
+  } else {
+    L.circle([r.lat, r.lon], { radius: 700, color, weight: 2, fillOpacity: 0.08, dashArray: "6 6" }).addTo(layer).bindTooltip(label);
+    map.setView([r.lat, r.lon], 14);
+  }
+}
+
+// Live preview while typing: offline street/address/place lookup, no model calls.
+let previewTimer = null, previewSeq = 0, lastPreviewText = "";
+function schedulePreview() {
+  clearTimeout(previewTimer);
+  previewTimer = setTimeout(runPreview, 600);
+}
+async function runPreview() {
+  const text = $("text").value.trim(), seq = ++previewSeq;
+  if (text.length < 4) { preview.clearLayers(); $("locinfo").textContent = ""; lastPreviewText = ""; return; }
+  const body = { text };
+  if (pin) { const p = pin.getLatLng(); Object.assign(body, { lat: p.lat, lon: p.lng }); }
+  const key = JSON.stringify(body);
+  if (key === lastPreviewText) return;
+  lastPreviewText = key;
+  let r;
+  try { r = await api("/api/geo/locate", { method: "POST", body: JSON.stringify(body) }); }
+  catch (e) { if (seq === previewSeq) $("locinfo").textContent = e.message; return; }
+  if (seq !== previewSeq) return; // a newer keystroke already asked
+  r.house_number = r.number;
+  if (["address", "street", "text"].includes(r.source)) {
+    placed.clearLayers();
+    drawLocation(r, preview, false);
+    const what = r.source === "address" ? `адреса ${streetLabel(r)}${r.exact ? "" : " (најблискиот познат број)"}`
+      : r.source === "street" ? `улица ${r.street} (цела улица)` : r.place || r.municipality_name;
+    $("locinfo").innerHTML = `📍 Препознаено во текстот: <b>${esc(what)}</b>, Општина ${esc(r.municipality_name)}`;
+  } else {
+    preview.clearLayers();
+    $("locinfo").textContent = r.source === "account" ? "Во текстот нема улица или место: ќе се користи пинот или адресата од сметката." : "";
+  }
+}
+$("text").addEventListener("input", schedulePreview);
 function showProfile(me) {
+  if (me.home) map.setView(me.home, 14);
   $("profile").innerHTML = `Сметка: <b>${esc(me.name)}</b> · ${esc(me.address)}, ${esc(me.municipality)} · ${esc(me.phone)}`;
 }
 function renderResult(r) {
@@ -90,7 +152,7 @@ function renderResult(r) {
   const byId = Object.fromEntries(lastItems.map((i) => [i.id, i]));
   const loc = LOC[r.location_source] || null;
   $("result").innerHTML = `<div class="muted" style="margin-bottom:6px">Разбравме ${r.items.length === 1 ? "едно нешто" : r.items.length + " работи"}
-    ${loc && r.municipality ? ` · локација ${loc}: ${r.street ? esc(r.street) + ", " : ""}${esc(r.municipality_name || "")}` : ""} · <span class="chip">${esc(r.method)}</span></div>
+    ${loc && r.municipality ? ` · локација ${loc}: ${r.street ? esc(streetLabel(r)) + ", " : r.place ? esc(r.place) + ", " : ""}Општина ${esc(r.municipality_name || "")}` : ""} · <span class="chip">${esc(r.method)}</span></div>
     <div class="list">${r.items.map((x) => { const it = byId[x.item_id]; if (!it) return "";
       return `<div class="entry"><div class="head"><h3>${esc(it.title)}</h3><span class="pill ${it.status}">${esc(it.status_label)}</span></div>
       <div class="meta muted">→ ${esc(it.institution)}${it.municipality ? " · " + esc(it.municipality) : ""}</div>
@@ -127,5 +189,49 @@ async function sendReply(id) {
   try { await api(`/api/my/items/${id}/reply`, { method: "POST", body: JSON.stringify({ text: ta.value }) }); ta.value = ""; loadItems(); }
   catch (e) { alert(e.message); }
 }
+// ---- Voice input: record in the browser, transcribe with Whisper on the server ----
+let rec = null, recChunks = [], recTimer = null, recStart = 0;
+const MAX_REC_S = 90;
+function micState(state, info) {
+  const b = $("mic");
+  b.classList.toggle("recording", state === "rec"); b.classList.toggle("busy", state === "busy");
+  b.textContent = state === "rec" ? "■" : state === "busy" ? "…" : "🎤";
+  b.disabled = state === "busy";
+  b.title = state === "rec" ? "Запри го снимањето" : "Зборувајте наместо да пишувате";
+  $("micinfo").textContent = info || "";
+}
+async function startRec() {
+  if (!navigator.mediaDevices || !window.MediaRecorder) return micState("idle", "Вашиот прелистувач не поддржува снимање глас.");
+  let stream;
+  try { stream = await navigator.mediaDevices.getUserMedia({ audio: true }); }
+  catch (e) { return micState("idle", "Нема пристап до микрофонот. Дозволете го во прелистувачот."); }
+  const type = ["audio/webm;codecs=opus", "audio/webm", "audio/ogg;codecs=opus", "audio/mp4"].find((t) => MediaRecorder.isTypeSupported(t)) || "";
+  rec = new MediaRecorder(stream, type ? { mimeType: type } : undefined);
+  recChunks = [];
+  rec.ondataavailable = (e) => e.data.size && recChunks.push(e.data);
+  rec.onstop = async () => {
+    stream.getTracks().forEach((t) => t.stop()); clearInterval(recTimer);
+    const blob = new Blob(recChunks, { type: rec.mimeType || "audio/webm" }); rec = null;
+    micState("busy", "Се препознава говорот…");
+    try {
+      const fd = new FormData(); fd.append("file", blob, "speech");
+      const res = await fetch("/api/transcribe", { method: "POST", body: fd });
+      const r = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(r.error || r.detail || "Говорот не може да се препознае.");
+      if (!r.text) return micState("idle", "Не слушнавме ништо. Обидете се повторно.");
+      const t = $("text"); t.value = (t.value.trim() ? t.value.trim() + " " : "") + r.text; t.focus();
+      micState("idle", "Проверете го текстот и притиснете Испрати.");
+    } catch (e) { micState("idle", e.message); }
+  };
+  rec.start(); recStart = Date.now();
+  micState("rec", "Се снима… 0 s (притиснете ■ за крај)");
+  recTimer = setInterval(() => {
+    const s = Math.round((Date.now() - recStart) / 1000);
+    if (s >= MAX_REC_S) return rec && rec.stop();
+    $("micinfo").textContent = `Се снима… ${s} s (притиснете ■ за крај)`;
+  }, 500);
+}
+$("mic").onclick = () => (rec ? rec.stop() : startRec());
+
 loadAccounts();
 setInterval(loadItems, 8000);

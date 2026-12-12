@@ -1,22 +1,32 @@
 """Institutions, citizens and the catalogue of what a message can be about (demo data)."""
 
 # ---- Institutions -----------------------------------------------------------
-# kind: water | electricity | municipality | mvr
+# kind: water | electricity | municipality | mvr. All 80 municipalities of North Macedonia (from OSM).
+# Water: the City of Skopje has one public utility for its ten municipalities; elsewhere each
+# municipality has its own public communal enterprise (ЈКП), named generically here.
+import geo  # noqa: E402
+
 INSTITUTIONS = [
-    {"id": "water-skopje", "kind": "water", "name": "ЈП Водовод и канализација – Скопје",
-     "serves": "all"},
-    {"id": "electricity", "kind": "electricity", "name": "Електродистрибуција (ЕВН)",
-     "serves": "all"},
-    {"id": "mvr", "kind": "mvr", "name": "Министерство за внатрешни работи (МВР)", "serves": "none"},
+    {"id": "electricity", "kind": "electricity", "name": "Електродистрибуција (ЕВН)", "group": "national"},
+    {"id": "mvr", "kind": "mvr", "name": "Министерство за внатрешни работи (МВР)", "group": "national"},
+    {"id": "water-skopje", "kind": "water", "name": "ЈП Водовод и канализација – Скопје", "group": "skopje",
+     "municipalities": sorted(geo.SKOPJE_MUNICIPALITIES)},
 ]
-MUNICIPALITY_NAMES = {
-    "aerodrom": "Аеродром", "butel": "Бутел", "gazi-baba": "Гази Баба", "gjorche-petrov": "Ѓорче Петров",
-    "karposh": "Карпош", "kisela-voda": "Кисела Вода", "saraj": "Сарај", "centar": "Центар",
-    "chair": "Чаир", "shuto-orizari": "Шуто Оризари",
-}
-for mid, name in MUNICIPALITY_NAMES.items():
-    INSTITUTIONS.append({"id": f"mun-{mid}", "kind": "municipality", "name": f"Општина {name}",
-                         "municipality": mid})
+MUNICIPALITY_NAMES = {mid: m["name"] for mid, m in geo.MUNICIPALITIES.items()}
+for mid, m in geo.MUNICIPALITIES.items():
+    INSTITUTIONS.append({"id": f"mun-{mid}", "kind": "municipality", "name": f"Општина {m['name']}",
+                         "municipality": mid, "group": "skopje" if m["skopje"] else "municipality"})
+    if not m["skopje"]:
+        INSTITUTIONS.append({"id": f"water-{mid}", "kind": "water", "name": f"ЈКП Водовод – {m['name']}",
+                             "municipalities": [mid], "group": "water"})
+
+
+def water_institution(municipality: str | None) -> str | None:
+    if not municipality:
+        return None
+    return "water-skopje" if municipality in geo.SKOPJE_MUNICIPALITIES else f"water-{municipality}"
+
+
 INSTITUTION_BY_ID = {i["id"]: i for i in INSTITUTIONS}
 
 CATEGORY_LABEL = {"water": "Вода", "electricity": "Струја", "municipality": "Општина", "mvr": "МВР"}
@@ -49,6 +59,17 @@ CITIZENS = [
      "address": "ул. Васил Ѓоргов 18", "home": (41.9858, 21.4699)},
     {"id": "c12", "name": "Дарко Спасов", "municipality": "butel", "phone": "+389 70 000 112",
      "address": "ул. Радишанска 12", "home": (42.0350, 21.4450)},
+    # Outside Skopje; homes are real OpenStreetMap address points.
+    {"id": "c13", "name": "Тамара Велјановска", "municipality": "bitola", "phone": "+389 70 000 113",
+     "address": "ул. Цар Самоил 9, Битола", "home": (41.03089, 21.332872)},
+    {"id": "c14", "name": "Никола Јовановски", "municipality": "ohrid", "phone": "+389 70 000 114",
+     "address": "ул. Даме Груев 126, Охрид", "home": (41.115187, 20.806945)},
+    {"id": "c15", "name": "Емилија Ангеловска", "municipality": "shtip", "phone": "+389 70 000 115",
+     "address": "ул. Светиниколска 23, Штип", "home": (41.74973, 22.20591)},
+    {"id": "c16", "name": "Ардит Шабани", "municipality": "kumanovo", "phone": "+389 70 000 116",
+     "address": "ул. Тоде Думба 108, Куманово", "home": (42.120122, 21.730234)},
+    {"id": "c17", "name": "Весна Трајческа", "municipality": "prilep", "phone": "+389 70 000 117",
+     "address": "ул. Александар Македонски 55, Прилеп", "home": (41.342035, 21.556537)},
 ]
 CITIZEN_BY_ID = {c["id"]: c for c in CITIZENS}
 

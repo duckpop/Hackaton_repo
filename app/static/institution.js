@@ -6,8 +6,8 @@ const showAll = new Set();
 let lastKey = null;
 const COLORS = { critical: "#b3261e", high: "#d1491f", medium: "#c98a00", low: "#6b7280" };
 const SCOPE = {
-  water: "Ги гледате проблемите со вода во сите општини и барањата испратени до вас.",
-  electricity: "Ги гледате проблемите со струја низ целиот град и барањата испратени до вас.",
+  water: "Ги гледате проблемите со вода во вашето подрачје (означено на мапата) и барањата испратени до вас.",
+  electricity: "Ги гледате проблемите со струја низ цела Македонија и барањата испратени до вас.",
   municipality: "Ги гледате комуналните проблеми во вашата општина и проблемите со вода (само преглед), како и барањата испратени до вас. Струјата (ЕВН) не е под општината.",
   mvr: "Ги гледате пријавите за семејно насилство (секогаш итни, видливи само за МВР). Барањата за документи се одговараат веднаш со образец.",
 };
@@ -15,8 +15,11 @@ const SCOPE = {
 async function init() {
   const [acc, who, g] = await Promise.all([api("/api/demo/accounts"), api("/api/me"), api("/api/geo/municipalities")]);
   geo = g;
-  $("account").innerHTML = `<option value="">— изберете институција —</option>` +
-    acc.institutions.map((i) => `<option value="${i.id}">${esc(i.name)}</option>`).join("");
+  const GROUPS = [["national", "Национални"], ["skopje", "Град Скопје"], ["municipality", "Општини"], ["water", "Јавни комунални претпријатија (вода)"]];
+  $("account").innerHTML = `<option value="">— изберете институција —</option>` + GROUPS.map(([g, label]) =>
+    `<optgroup label="${label}">${acc.institutions.filter((i) => i.group === g)
+      .sort((a, b) => g === "skopje" ? (a.kind === "water" ? -1 : b.kind === "water" ? 1 : a.name.localeCompare(b.name, "mk")) : a.name.localeCompare(b.name, "mk"))
+      .map((i) => `<option value="${i.id}">${esc(i.name)}</option>`).join("")}</optgroup>`).join("");
   if (who.role === "institution") { me = who; $("account").value = who.id; }
   else { const first = acc.institutions[0]; me = await api("/api/login", { method: "POST", body: JSON.stringify({ role: "institution", id: first.id }) }); $("account").value = first.id; }
   onAccount();
@@ -29,8 +32,9 @@ $("account").onchange = async (e) => {
 function onAccount() {
   $("scope").textContent = SCOPE[me.kind] || "";
   if (area) map.removeLayer(area);
-  const feats = me.kind === "municipality" ? geo.features.filter((f) => "mun-" + f.properties.id === me.id) : geo.features;
-  area = L.geoJSON({ type: "FeatureCollection", features: feats }, { style: { color: "#1d2433", weight: me.kind === "municipality" ? 2 : 1, fillOpacity: 0.04 } }).addTo(map);
+  const own = me.municipalities ? new Set(me.municipalities) : null;
+  const feats = own ? geo.features.filter((f) => own.has(f.properties.id)) : geo.features;
+  area = L.geoJSON({ type: "FeatureCollection", features: feats }, { style: { color: "#1d2433", weight: own ? 2 : 1, fillOpacity: 0.04 } }).addTo(map);
   map.fitBounds(area.getBounds(), { padding: [10, 10] });
   load();
 }

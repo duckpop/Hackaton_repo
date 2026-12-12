@@ -79,3 +79,17 @@ h3 { font-size: 15px; margin: 0; }
 .banner.ok { background: #1e7a3c; color: #fff; }
 .banner.warn { background: #b26a00; color: #fff; }
 .banner.err { background: #b3261e; color: #fff; }
+
+/* voice input */
+.textwrap { position: relative; }
+.textwrap textarea { padding-right: 56px; }
+.mic { position: absolute; right: 10px; bottom: 12px; width: 40px; height: 40px; border-radius: 50%; padding: 0;
+  font-size: 18px; line-height: 1; display: grid; place-items: center; }
+.mic.recording { background: #b3261e; color: #fff; border-color: #b3261e; animation: micpulse 1.2s infinite; }
+.mic.busy { opacity: .7; cursor: progress; }
+@keyframes micpulse { 0%,100% { box-shadow: 0 0 0 0 rgba(179,38,30,.45); } 50% { box-shadow: 0 0 0 8px rgba(179,38,30,0); } }
+.micinfo { min-height: 18px; font-size: 13px; margin: 2px 0 6px; }
+
+/* live location preview */
+.locinfo { min-height: 18px; font-size: 13px; margin: 4px 0 6px; }
+.loc-pop .leaflet-popup-content { margin: 6px 10px; font-size: 13px; }

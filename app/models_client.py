@@ -14,6 +14,7 @@ KEY = os.environ.get("VEZILKA_API_KEY", "").strip().strip('"')
 EMBED_MODEL = os.environ.get("EMBED_MODEL", "qwen3-embedding-0.6b")
 NER_MODEL = os.environ.get("NER_MODEL", "gliner-ner")
 LLM_MODEL = os.environ.get("LLM_MODEL", "qwen4-5")
+STT_MODEL = os.environ.get("STT_MODEL", "whisper")
 
 _client = httpx.Client(timeout=httpx.Timeout(60.0, connect=10.0))
 
@@ -77,4 +78,21 @@ def chat_json(system: str, user: str, timeout: float = 45) -> dict | None:
         return json.loads(m.group(0))
     except json.JSONDecodeError:
         log.warning("LLM reply JSON did not parse: %r", content[:200])
+        return None
+
+
+def transcribe(audio: bytes, filename: str, content_type: str, language: str = "mk") -> str | None:
+    """Whisper speech-to-text; returns the recognised text, or None if the gateway failed."""
+    if not BASE or not KEY:
+        log.warning("model gateway not configured")
+        return None
+    try:
+        r = _client.post(f"{BASE}/audio/transcriptions", timeout=60,
+                         headers={"Authorization": f"Bearer {KEY}"},
+                         data={"model": STT_MODEL, "language": language},
+                         files={"file": (filename, audio, content_type)})
+        r.raise_for_status()
+        return (r.json().get("text") or "").strip()
+    except Exception as e:  # noqa: BLE001
+        log.warning("transcription failed: %s", e)
         return None

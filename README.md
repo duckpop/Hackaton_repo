@@ -15,5 +15,5 @@ Reset demo data: stop the app and delete `.stack-data/`.
 - `app/pipeline.py`: understanding, location, routing, duplicate grouping, priority
 - `app/main.py`: API and the access rules for each institution
 - `app/catalogue.py`: institutions, demo citizens, request types
-- `app/geo.py` + `app/data/municipalities.geojson`: municipality lookup (© OpenStreetMap contributors, ODbL)
+- `app/geo.py` + `app/data/`: municipalities, places, streets and house numbers for all of North Macedonia (© OpenStreetMap contributors, ODbL); rebuild with `python3 scripts/build_osm_data.py <cache-dir>`
 - `app/static/`: the two windows; `app/templates/`: МВР demo forms

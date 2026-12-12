@@ -7,12 +7,12 @@ from datetime import datetime, timezone
 import db
 import geo
 import models_client as mc
-from catalogue import CITIZEN_BY_ID, INTENT_BY_ID, INTENTS, NONE_EXAMPLES
+from catalogue import water_institution, CITIZEN_BY_ID, INTENT_BY_ID, INTENTS, NONE_EXAMPLES
 
 # ---- Understanding ------------------------------------------------------------
 
 _SYSTEM = "\n".join([
-    "Ти си систем кој ги чита пораките од граѓаните до институциите во Скопје.",
+    "Ти си систем кој ги чита пораките од граѓаните до институциите во Северна Македонија.",
     "Одреди кои од следните типови се спомнати во пораката. Една порака може да има повеќе типови.",
     "Ако пораката не е ни проблем ни барање за документ, врати празна листа.",
     "Типови:",
@@ -114,7 +114,7 @@ def classify(text: str, entities: list[dict] | None) -> tuple[list[dict], str]:
 
 def institution_for(category: str, municipality: str | None) -> str | None:
     if category == "water":
-        return "water-skopje"
+        return water_institution(municipality)
     if category == "electricity":
         return "electricity"
     if category == "mvr":
@@ -188,6 +188,45 @@ class SubmitError(Exception):
     pass
 
 
+def resolve_location(text: str, place_phrases: list[str], pin: tuple | None, source: str | None,
+                     citizen: dict) -> dict:
+    """Where the message is about, in this order: 1. a street (and house number) named in the text,
+    2. a settlement, neighbourhood or municipality named in the text, 3. the map pin, 4. the account address.
+    Returns {lat, lon, municipality, source, precise, exact, street, number, place, lines}."""
+    pin_mun = geo.municipality_at(*pin) if pin else None
+    place = geo.place_in_text(text, place_phrases, near=pin or citizen["home"])
+    text_mun = place["municipality"] if place else None
+    town = "centar" if not text_mun and geo.names_skopje(text) else None  # "во Скопје" points streets at Skopje
+    hints = [m for m in (text_mun, town, pin_mun, citizen["municipality"]) if m]
+    out = {"street": None, "number": None, "exact": False, "place": place["name"] if place else None, "lines": None}
+    found = geo.street_in_text(text, place_phrases, prefer=geo.city_group(hints[0]))
+    if found and place and geo.skeleton(place["name"]) == geo._norm(found[0]):
+        # The "place" was the street's own name (a neighbourhood called like the street): it is a street here.
+        place, text_mun, out["place"] = None, None, None
+        town = "centar" if geo.names_skopje(text) else None
+        hints = [m for m in (town, pin_mun, citizen["municipality"]) if m]
+        found = geo.street_in_text(text, place_phrases, prefer=geo.city_group(hints[0])) or found
+    if found:
+        st = geo.locate_street(found[0], found[1], pin if pin_mun else None, hints)
+        lat, lon = geo.round_point(st["lat"], st["lon"], exact=bool(st["number"]))
+        return {**out, "lat": lat, "lon": lon, "municipality": st["municipality"], "precise": st["precise"],
+                "source": "address" if st["number"] else "street", "street": found[0], "number": st["number"],
+                "exact": st["exact"], "lines": st["lines"]}
+    if place:
+        if pin_mun == text_mun:  # a pin inside the named place's municipality only sharpens the point
+            lat, lon = geo.round_point(*pin)
+            return {**out, "lat": lat, "lon": lon, "municipality": text_mun, "precise": True, "source": "text"}
+        lat, lon = geo.round_point(place["lat"], place["lon"])
+        return {**out, "lat": lat, "lon": lon, "municipality": text_mun, "precise": False, "source": "text"}
+    if pin_mun:
+        lat, lon = geo.round_point(*pin)
+        return {**out, "lat": lat, "lon": lon, "municipality": pin_mun, "precise": True, "source": source or "pin"}
+    if pin:
+        raise SubmitError("Пинот е надвор од Северна Македонија. Поместете го пинот или напишете ја улицата или местото.")
+    lat, lon = geo.round_point(*citizen["home"])
+    return {**out, "lat": lat, "lon": lon, "municipality": citizen["municipality"], "precise": False, "source": "account"}
+
+
 def submit(citizen_id: str, text: str, lat: float | None, lon: float | None, source: str | None,
            created_at: datetime | None = None, forced: list[dict] | None = None, hidden: bool = False) -> dict:
     citizen = CITIZEN_BY_ID[citizen_id]
@@ -201,36 +240,11 @@ def submit(citizen_id: str, text: str, lat: float | None, lon: float | None, sou
     else:
         items, method = classify(text, entities)
 
-    # Location, in this order: 1. a street named in the text, 2. a municipality or neighbourhood named
-    # in the text, 3. the map pin, 4. the account address.
     place_phrases = [e["text"] for e in entities or [] if e["label"] in
                      ("location", "street", "neighbourhood", "municipality")]
-    text_mun = geo.municipality_from_text(" ".join(place_phrases)) or geo.municipality_from_text(text, strict=True)
-    pin = (lat, lon) if lat is not None and lon is not None else None
-    pin_mun = geo.municipality_at(*pin) if pin else None
-    street = geo.street_in_text(text, place_phrases)
-    if street:
-        hints = [m for m in (text_mun, pin_mun, citizen["municipality"]) if m]
-        lat, lon, municipality, precise = geo.street_point(street, pin if pin_mun else None, hints)
-        lat, lon = geo.round_point(lat, lon)
-        loc_source = "street"
-    elif text_mun:
-        municipality, loc_source = text_mun, "text"
-        if pin_mun == text_mun:  # a pin inside the named municipality only sharpens the point
-            lat, lon = geo.round_point(*pin)
-            precise = True
-        else:
-            lat, lon = geo.round_point(*geo.MUNICIPALITIES[text_mun]["centroid"])
-            precise = False
-    elif pin_mun:
-        municipality, loc_source, precise = pin_mun, source or "pin", True
-        lat, lon = geo.round_point(*pin)
-    elif pin:
-        raise SubmitError("Пинот е надвор од пилот-подрачјето (10-те општини на Град Скопје). "
-                          "Поместете го пинот или напишете ја улицата или населбата.")
-    else:
-        municipality, loc_source, precise = citizen["municipality"], "account", False
-        lat, lon = geo.round_point(*citizen["home"])
+    loc = resolve_location(text, place_phrases, (lat, lon) if lat is not None and lon is not None else None,
+                           source, citizen)
+    lat, lon, municipality, loc_source, precise = loc["lat"], loc["lon"], loc["municipality"], loc["source"], loc["precise"]
 
     if not items:
         return {"items": [], "method": method, "entities": entities,
@@ -281,4 +295,5 @@ def submit(citizen_id: str, text: str, lat: float | None, lon: float | None, sou
     return {"submission_id": sub_id, "items": results, "method": method, "entities": entities,
             "sensitive": any(INTENT_BY_ID[r["intent"]].get("sensitive") for r in results),
             "municipality": municipality, "municipality_name": geo.MUNICIPALITIES[municipality]["name"],
-            "location_source": loc_source, "street": street, "lat": lat, "lon": lon}
+            "location_source": loc_source, "street": loc["street"], "house_number": loc["number"],
+            "exact": loc["exact"], "place": loc["place"], "street_lines": loc["lines"], "lat": lat, "lon": lon}

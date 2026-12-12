@@ -14,6 +14,7 @@ from starlette.middleware.sessions import SessionMiddleware
 
 import db
 import geo
+import models_client
 import pipeline
 from catalogue import (CATEGORY_LABEL, CITIZEN_BY_ID, CITIZENS, INSTITUTION_BY_ID, INSTITUTIONS,
                        INTENT_BY_ID, INTENTS)
@@ -21,6 +22,7 @@ from catalogue import (CATEGORY_LABEL, CITIZEN_BY_ID, CITIZENS, INSTITUTION_BY_I
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
 HERE = Path(__file__).parent
 MAX_UPLOAD = 10 * 1024 * 1024
+MAX_AUDIO = 8 * 1024 * 1024  # about 2 minutes of opus audio
 
 app = FastAPI(title="Едно шалтер")
 app.add_middleware(SessionMiddleware, secret_key=os.environ.get("SESSION_SECRET") or secrets.token_hex(32),
@@ -90,7 +92,9 @@ def template(intent_id: str):
 def accounts():
     return {"citizens": [{"id": c["id"], "name": c["name"],
                           "municipality": geo.MUNICIPALITIES[c["municipality"]]["name"]} for c in CITIZENS],
-            "institutions": [{"id": i["id"], "name": i["name"], "kind": i["kind"]} for i in INSTITUTIONS]}
+            "institutions": [{"id": i["id"], "name": i["name"], "kind": i["kind"], "group": i["group"],
+                              "municipalities": [i["municipality"]] if i.get("municipality") else i.get("municipalities")}
+                             for i in INSTITUTIONS]}
 
 
 class Login(BaseModel):
@@ -121,10 +125,11 @@ def me(request: Request):
     c = CITIZEN_BY_ID.get(request.session.get("citizen_id", ""))
     if c:
         return {"role": "citizen", "id": c["id"], "name": c["name"], "phone": c["phone"], "address": c["address"],
-                "municipality": geo.MUNICIPALITIES[c["municipality"]]["name"]}
+                "municipality": geo.MUNICIPALITIES[c["municipality"]]["name"], "home": c["home"]}
     i = INSTITUTION_BY_ID.get(request.session.get("institution_id", ""))
     if i:
-        return {"role": "institution", "id": i["id"], "name": i["name"], "kind": i["kind"]}
+        return {"role": "institution", "id": i["id"], "name": i["name"], "kind": i["kind"],
+                "municipalities": [i["municipality"]] if i.get("municipality") else i.get("municipalities")}
     return {"role": None}
 
 
@@ -167,6 +172,44 @@ def submit(body: Submission, request: Request):
         return pipeline.submit(c["id"], body.text, body.lat, body.lon, src, hidden=body.hidden)
     except pipeline.SubmitError as e:
         raise HTTPException(422, str(e)) from e
+
+
+class LocateQuery(BaseModel):
+    text: str = Field(max_length=2000)
+    lat: float | None = None
+    lon: float | None = None
+
+
+@app.post("/api/geo/locate")
+def locate(body: LocateQuery, request: Request):
+    """Live preview while the citizen types: the street, address or place found in the text, offline
+    (no model calls). The final location after sending also uses GLiNER's place phrases."""
+    c = citizen(request)
+    pin = (body.lat, body.lon) if body.lat is not None and body.lon is not None else None
+    try:
+        loc = pipeline.resolve_location(body.text, [], pin, "pin", c)
+    except pipeline.SubmitError as e:
+        raise HTTPException(422, str(e)) from e
+    return {**loc, "municipality_name": geo.MUNICIPALITIES[loc["municipality"]]["name"]}
+
+
+@app.post("/api/transcribe")
+async def transcribe(request: Request, file: UploadFile = File(...)):
+    """Speech to text for the citizen's text box (Whisper on the VEZILKA gateway)."""
+    citizen(request)
+    data = await file.read(MAX_AUDIO + 1)
+    if len(data) > MAX_AUDIO:
+        raise HTTPException(413, "Снимката е предолга. Обидете се со пократка порака.")
+    if len(data) < 1000:
+        raise HTTPException(422, "Снимката е празна. Проверете го микрофонот.")
+    ctype = (file.content_type or "audio/webm").split(";")[0]
+    ext = {"audio/webm": "webm", "audio/ogg": "ogg", "audio/mp4": "m4a", "audio/mpeg": "mp3", "audio/wav": "wav"}.get(ctype, "webm")
+    text = models_client.transcribe(data, f"speech.{ext}", ctype)
+    if text is None:
+        raise HTTPException(502, "Говорот не може да се препознае во моментов. Напишете ја пораката.")
+    if not re.search(r"[A-Za-zЀ-ӿ]", text):  # silence or noise comes back as stray symbols
+        text = ""
+    return {"text": text}
 
 
 @app.get("/api/my/items")
@@ -223,13 +266,16 @@ def my_file(message_id: int, request: Request):
 
 # ---- Institution API --------------------------------------------------------------
 # Who sees what (PLAN.md step 9):
-#   water / electricity: issues of their own category; requests sent to them.
+#   water: water issues in its own service area (Skopje utility: the ten city municipalities; elsewhere
+#          the municipality's ЈКП); electricity: all electricity issues (EVN, national); requests sent to them.
 #   municipality: its own and water issues inside its borders (acts only on municipal ones); requests sent to it.
 #   МВР: nothing (templates only).
 
 def _visible_incidents(inst: dict) -> list[dict]:
-    if inst["kind"] in ("water", "electricity"):
-        return db.q("SELECT * FROM incidents WHERE category=?", (inst["kind"],))
+    if inst["kind"] == "water":  # its own service area
+        return db.q("SELECT * FROM incidents WHERE category='water' AND institution_id=?", (inst["id"],))
+    if inst["kind"] == "electricity":
+        return db.q("SELECT * FROM incidents WHERE category='electricity'")
     if inst["kind"] == "municipality":
         # Its own issues plus water (the water utility is a public enterprise of the city). Electricity
         # (EVN, a private national company) and МВР cases (domestic violence) are not shown.

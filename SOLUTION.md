@@ -32,7 +32,7 @@ FastAPI + SQLite, plain HTML/JS with Leaflet, one Docker Compose service on Repo
 - **Citizen window (`/`):** write a message, see status and answers.
 - **Institution window (`/institucija`):** strict scopes.
   - Water and electricity see only their own category.
-  - A municipality sees every issue inside its borders, but acts only on municipal ones.
+  - A municipality sees municipal and water issues inside its borders, but acts only on municipal ones. Electricity (EVN) is a separate national company, so municipalities don't see it.
   - Personal requests are visible only to the institution they were sent to.
   - Reporter names are hidden from institutions that are not responsible.
   - When one message covers several institutions, each sees only its own part.

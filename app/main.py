@@ -224,15 +224,17 @@ def my_file(message_id: int, request: Request):
 # ---- Institution API --------------------------------------------------------------
 # Who sees what (PLAN.md step 9):
 #   water / electricity: issues of their own category; requests sent to them.
-#   municipality: every issue inside its borders (acts only on municipal ones); requests sent to it.
+#   municipality: its own and water issues inside its borders (acts only on municipal ones); requests sent to it.
 #   МВР: nothing (templates only).
 
 def _visible_incidents(inst: dict) -> list[dict]:
     if inst["kind"] in ("water", "electricity"):
         return db.q("SELECT * FROM incidents WHERE category=?", (inst["kind"],))
     if inst["kind"] == "municipality":
-        # МВР cases (domestic violence) are never shown to the municipality.
-        return db.q("SELECT * FROM incidents WHERE municipality=? AND category!='mvr'", (inst["municipality"],))
+        # Its own issues plus water (the water utility is a public enterprise of the city). Electricity
+        # (EVN, a private national company) and МВР cases (domestic violence) are not shown.
+        return db.q("SELECT * FROM incidents WHERE municipality=? AND category IN ('municipality','water')",
+                    (inst["municipality"],))
     if inst["kind"] == "mvr":
         return db.q("SELECT * FROM incidents WHERE institution_id='mvr'")
     return []

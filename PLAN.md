@@ -29,8 +29,8 @@
      |---|---|---|
      | Water utility | water issues in the municipalities it serves | only the ones sent to it |
      | Electricity (EVN) | electricity issues, whole country | only the ones sent to it |
-     | Municipality | every issue inside its own borders (acts on municipal ones, can only view water and electricity ones) | only the ones sent to it |
-     | МВР | none | none (templates only) |
+     | Municipality | municipal and water issues inside its own borders (acts on municipal ones, can only view water ones); electricity (EVN) is not under the municipality | only the ones sent to it |
+     | МВР | domestic violence reports only (always urgent, never merged) | none (templates answered instantly) |
 
    - Municipalities never see each other's issues or requests.
    - A personal document request is visible only to the citizen and the institution it was sent to.

@@ -3,13 +3,16 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Шалтер · Институции</title>
+<title>еШалтер · Институции</title>
+<link rel="icon" type="image/svg+xml" href="/static/favicon.svg?v=1">
+<script>document.documentElement.dataset.theme = localStorage.getItem("theme") ||
+  (matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light");</script>
 <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
-<link rel="stylesheet" href="/static/app.css?v=16">
+<link rel="stylesheet" href="/static/app.css?v=18">
 </head>
 <body>
 <header class="top">
-  <div class="brand"><span class="dot"></span>Шалтер<small>прозорец за институции</small></div>
+  <div class="brand"><span class="dot"></span>еШалтер<small>прозорец за институции</small></div>
   <div class="spacer"></div>
   <label for="account">Демо најава:</label>
   <select id="account"></select>
@@ -20,7 +23,7 @@
     <div id="map" class="map tall"></div>
     <div class="legend"><span><i style="background:var(--crit)"></i>Критично</span><span><i style="background:var(--high)"></i>Високо</span>
       <span><i style="background:var(--med)"></i>Средно</span><span><i style="background:var(--low)"></i>Ниско</span>
-      <span><i style="background:#fff;border:2px solid var(--low)"></i>Само преглед</span><span><i style="background:var(--ok)"></i>Решено</span></div>
+      <span><i style="background:var(--field);border:2px solid var(--low)"></i>Само преглед</span><span><i style="background:var(--ok)"></i>Решено</span></div>
   </section>
   <section>
     <div class="card">
@@ -43,7 +46,7 @@
 </main>
 <p class="footer-note">Прототип за AJ HACK 2026 · демо податоци · без поврзување со вистински системи на институциите</p>
 <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
-<script src="/static/common.js?v=16"></script>
-<script src="/static/institution.js?v=16"></script>
+<script src="/static/common.js?v=18"></script>
+<script src="/static/institution.js?v=18"></script>
 </body>
 </html>

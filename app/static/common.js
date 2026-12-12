@@ -1,11 +1,19 @@
 // Shared helpers for both windows.
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+// All times in Macedonian time (Europe/Skopje), 24-hour clock, whatever the device's own settings.
+const TZ = "Europe/Skopje";
+const _day = new Intl.DateTimeFormat("en-CA", { timeZone: TZ, year: "numeric", month: "2-digit", day: "2-digit" });
+const _clock = new Intl.DateTimeFormat("en-GB", { timeZone: TZ, hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
+const clock = (d = new Date()) => _clock.format(new Date(d));
+const fullTime = (iso) => `${_day.format(new Date(iso)).split("-").reverse().join(".")} ${clock(iso)}`;  // 30.11.2026 22:15
 const when = (iso) => {
   const d = new Date(iso), mins = Math.round((Date.now() - d) / 60000);
   if (mins < 1) return "сега";
   if (mins < 60) return `пред ${mins} мин`;
-  if (mins < 48 * 60) return `пред ${Math.floor(mins / 60)} ч`;
-  return d.toLocaleDateString("mk-MK");
+  const day = _day.format(d), today = _day.format(new Date()), yesterday = _day.format(new Date(Date.now() - 864e5));
+  if (day === today) return `денес во ${clock(d)}`;
+  if (day === yesterday) return `вчера во ${clock(d)}`;
+  return fullTime(d);
 };
 async function api(path, opts = {}) {
   const res = await fetch(path, { credentials: "same-origin", ...opts,
@@ -81,3 +89,29 @@ function pageReset(id) { pager(id).page = 0; }
 // Shows the page holding the item at this index of the (sorted, filtered) list.
 function pageTo(id, index) { if (index >= 0) { const p = pager(id); p.page = Math.floor(index / p.size); } }
 function pageTop(id) { document.querySelector(`[data-pager="${id}"]`)?.scrollIntoView({ behavior: "smooth", block: "start" }); }
+
+// Dark / light mode: the device's setting at first, then the citizen's or clerk's own choice.
+const THEME_ICONS = {
+  dark: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg>',
+  light: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/></svg>',
+};
+function setTheme(t) {
+  document.documentElement.dataset.theme = t;
+  const b = document.querySelector(".theme-toggle");
+  if (b) {
+    b.innerHTML = THEME_ICONS[t];
+    b.title = b.ariaLabel = t === "dark" ? "Светла тема" : "Темна тема";
+  }
+}
+(() => {
+  const header = document.querySelector("header.top");
+  if (!header) return;
+  const b = document.createElement("button");
+  b.type = "button"; b.className = "theme-toggle";
+  b.onclick = () => {
+    const t = document.documentElement.dataset.theme === "dark" ? "light" : "dark";
+    localStorage.setItem("theme", t); setTheme(t);
+  };
+  header.appendChild(b);
+  setTheme(document.documentElement.dataset.theme || "light");
+})();

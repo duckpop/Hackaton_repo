@@ -4,7 +4,7 @@ let pin = null, pinSource = null;
 const placed = L.layerGroup().addTo(map), preview = L.layerGroup().addTo(map);
 
 fetch("/api/geo/municipalities").then((r) => r.json()).then((g) =>
-  L.geoJSON(g, { style: { color: "#5b6475", weight: 1, fillOpacity: 0.03 } }).addTo(map));
+  L.geoJSON(g, { style: { color: "#7b8494", weight: 1, fillOpacity: 0.03 } }).addTo(map));
 
 function setPin(latlng, source) {
   if (pin) pin.setLatLng(latlng); else pin = L.marker(latlng, { draggable: true }).addTo(map);
@@ -180,7 +180,7 @@ function renderResult(r) {
 async function loadItems() {
   let fresh;
   try { fresh = await api("/api/my/items"); } catch (e) { return; }
-  $("refreshed").textContent = "освежено " + new Date().toLocaleTimeString("mk-MK", { hour: "2-digit", minute: "2-digit" });
+  $("refreshed").textContent = "освежено " + clock();
   const key = JSON.stringify(fresh);
   if (key === lastKey && lastItems.length) return; // nothing changed: do not redraw
   lastKey = key; lastItems = fresh;

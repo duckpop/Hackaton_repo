@@ -29,6 +29,11 @@ app.add_middleware(SessionMiddleware, secret_key=os.environ.get("SESSION_SECRET"
                    same_site="lax", https_only=False)
 app.mount("/static", StaticFiles(directory=HERE / "static"), name="static")
 
+
+@app.get("/favicon.ico", include_in_schema=False)
+def favicon():  # browsers that ask for /favicon.ico before reading the page's <link rel="icon">
+    return FileResponse(HERE / "static" / "favicon.svg", media_type="image/svg+xml")
+
 STATUS_LABEL = {
     "received": "Примено", "in_progress": "Во тек", "resolved": "Решено",
     "sent": "Испратено", "in_review": "Во обработка", "needs_info": "Потребни се информации",

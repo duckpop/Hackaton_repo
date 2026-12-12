@@ -1,4 +1,4 @@
-# Шалтер (AJ HACK 2026)
+# еШалтер (AJ HACK 2026)
 
 One text box for citizens: issues (water, electricity, municipal) and document requests (municipality, utilities, МВР) are understood, located, routed and tracked. See `PLAN.md` and `SOLUTION.md`.
 

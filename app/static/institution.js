@@ -34,7 +34,7 @@ function onAccount() {
   if (area) map.removeLayer(area);
   const own = me.municipalities ? new Set(me.municipalities) : null;
   const feats = own ? geo.features.filter((f) => own.has(f.properties.id)) : geo.features;
-  area = L.geoJSON({ type: "FeatureCollection", features: feats }, { style: { color: "#1d2433", weight: own ? 2 : 1, fillOpacity: 0.04 } }).addTo(map);
+  area = L.geoJSON({ type: "FeatureCollection", features: feats }, { style: { color: "#6b7486", weight: own ? 2 : 1, fillOpacity: 0.04 } }).addTo(map);
   map.fitBounds(area.getBounds(), { padding: [10, 10] });
   load();
 }
@@ -46,7 +46,7 @@ async function load() {
   try { fresh = await Promise.all([api("/api/inst/incidents"), api("/api/inst/requests")]); }
   catch (e) { return; }
   const key = JSON.stringify(fresh);
-  $("refreshed").textContent = "освежено " + new Date().toLocaleTimeString("mk-MK", { hour: "2-digit", minute: "2-digit" });
+  $("refreshed").textContent = "освежено " + clock();
   if (key === lastKey) return; // nothing changed: keep the page as the user left it
   lastKey = key;
   [incidents, requests] = fresh;

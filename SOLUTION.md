@@ -43,7 +43,7 @@ FastAPI + SQLite, plain HTML/JS with Leaflet, one Docker Compose service on Repo
 - Each priority comes with an explanation, and every report shows which method classified it.
 
 ## 6. Link
-<RepoRun link> · demo login: pick a citizen or an institution from the dropdown (no password).
+https://team29--ajhak.reporun.finki.net.mk/ (citizens) · https://team29--ajhak.reporun.finki.net.mk/institucija (institutions). Demo login: pick a citizen or an institution from the dropdown, no password.
 
 ## 7. Next steps
 - Pre-filled forms.

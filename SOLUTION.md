@@ -27,7 +27,7 @@ FastAPI, Uvicorn, httpx, SQLite and Leaflet, in Docker on RepoRun.
 4. Merge an issue with an open incident when meaning, distance (≤ 1.5 km) and time (≤ 48 h) match. Own repeats are blocked.
 5. Priority is the number of distinct citizens reporting it.
 
-**Citizen window (`/`):** write or speak, see answers; sort, filter, delete finished items. A voice account beeps, listens and reads the text back. Citizens can also send a report without following it: it expects no reply and stays out of their list.
+**Citizen window (`/`):** write or speak, see answers; sort, filter, delete finished items. A voice account beeps, listens and reads the text back. Citizens can also choose not to follow a report: no reply, and it stays out of their list.
 
 **Institution window (`/institucija`):** sort by priority or age, 10/50/100 per page, filter by municipality. Each sees only its own scope.
 

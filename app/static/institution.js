@@ -4,6 +4,7 @@ const markers = L.layerGroup().addTo(map);
 let geo = null, area = null, me = null, tab = "issues", openId = null, incidents = [], requests = [];
 const showAll = new Set();
 let lastKey = null;
+let munFilter = "";  // "" = all municipalities; only for institutions covering more than one
 const COLORS = { critical: "#b3261e", high: "#d1491f", medium: "#c98a00", low: "#6b7280" };
 const SCOPE = {
   water: "Ги гледате проблемите со вода во вашето подрачје (означено на мапата) и барањата испратени до вас.",
@@ -27,7 +28,7 @@ async function init() {
 $("account").onchange = async (e) => {
   if (!e.target.value) return;
   me = await api("/api/login", { method: "POST", body: JSON.stringify({ role: "institution", id: e.target.value }) });
-  openId = null; lastKey = null; onAccount();
+  openId = null; lastKey = null; munFilter = ""; onAccount();
 };
 function onAccount() {
   $("scope").textContent = SCOPE[me.kind] || "";
@@ -58,9 +59,11 @@ async function load() {
   if (!document.activeElement || !["TEXTAREA", "INPUT"].includes(document.activeElement.tagName)) render();
 }
 
+const multiMun = () => me && (!me.municipalities || me.municipalities.length > 1);
+const inMun = (x) => !munFilter || x.municipality === munFilter;
 function drawMarkers() {
   markers.clearLayers();
-  incidents.forEach((i) => {
+  incidents.filter(inMun).forEach((i) => {
     const resolved = i.status === "resolved", c = resolved ? "#1e7a4c" : COLORS[i.priority.level];
     L.circleMarker([i.lat, i.lon], { radius: 7 + Math.min(i.priority.reports, 6) * 1.5, color: c, weight: 2,
       fillColor: i.can_act ? c : "#fff", fillOpacity: i.can_act ? 0.75 : 0.9 })
@@ -90,8 +93,28 @@ function sortTools() {
 }
 $("sort").onchange = (e) => { view[tab] = e.target.value; saveView(); pageReset(tab); render(); };
 $("show").onchange = (e) => { view.show = e.target.value; saveView(); pageReset("issues"); pageReset("requests"); render(); };
+// Municipality filter: the municipalities that have cases in this tab (with the status filter applied), with counts.
+function munTools(list) {
+  $("munwrap").hidden = !multiMun();
+  if (!multiMun()) return;
+  const counts = {};
+  list.forEach((x) => { if (x.municipality) counts[x.municipality] = (counts[x.municipality] || 0) + 1; });
+  if (munFilter && !counts[munFilter]) counts[munFilter] = 0;
+  const names = Object.keys(counts).sort((a, b) => a.localeCompare(b, "mk"));
+  $("mun").innerHTML = `<option value="">Сите општини (${list.length})</option>` +
+    names.map((n) => `<option value="${esc(n)}">${esc(n)} (${counts[n]})</option>`).join("");
+  $("mun").value = munFilter;
+}
+$("mun").onchange = (e) => {
+  munFilter = e.target.value; pageReset("issues"); pageReset("requests"); openId = null;
+  drawMarkers(); render();
+  const f = munFilter && geo.features.find((x) => x.properties.name === munFilter);
+  map.fitBounds(f ? L.geoJSON(f).getBounds() : area.getBounds(), { padding: [10, 10] });
+};
 function arrange(list, kind) {
-  const shown = list.filter((x) => view.show === "all" || (view.show === "open" ? !isClosed(x) : isClosed(x)));
+  const byStatus = list.filter((x) => view.show === "all" || (view.show === "open" ? !isClosed(x) : isClosed(x)));
+  munTools(byStatus);
+  const shown = byStatus.filter(inMun);
   const by = view[kind];
   const key = kind === "issues" && by === "priority"
     ? (a, b) => b.priority.score - a.priority.score || time(a.created_at) - time(b.created_at)  // ties: waiting longest first
@@ -104,6 +127,7 @@ function arrange(list, kind) {
 
 function render() {
   sortTools();
+  $("munwrap").hidden = true;  // shown again by arrange() when there is a list to filter
   $("tab-issues").classList.toggle("active", tab === "issues");
   $("tab-requests").classList.toggle("active", tab === "requests");
   if (me.kind === "mvr" && tab === "requests") return renderMvr();

@@ -1,38 +1,38 @@
 # SOLUTION.md
 
-**Тим / Team:** [ВПИШЕТЕ ИМЕ НА ТИМОТ]
-**Членови / Members:** [ВПИШЕТЕ ГИ ИМИЊАТА]
+**Тим / Team:** Generative
+**Членови / Members:** Благоја Стојев, Никола Христов, Благоја Стојков
 **Тема и предизвик / Theme and challenge:** 4. Јавна администрација: еШалтер, едно место за проблеми и документи
 
 ## 1. Идеја / Idea
-Citizens must know which institution handles what. In еШалтер they just write or speak a problem or document request; the system finds what, where and who is responsible, routes it and tracks the answer.
+Граѓаните мора да знаат која институција е надлежна. Во еШалтер само напишуваат или изговараат проблем или барање за документ, а системот сам препознава што е, каде е и кој е надлежен, го испраќа таму и го следи одговорот.
 
 ## 2. Цел / Goal
-A pilot for all 80 municipalities and four kinds of institution (water utilities, EVN, municipalities, МВР). It works when a message reaches the right institution at the right address, street or landmark; one problem from many citizens becomes one incident whose priority rises; МВР forms are answered instantly and personal requests by an employee.
+Пилот за сите 80 општини и четири вида институции (водоводи, ЕВН, општини, МВР). Успева кога пораката стигнува до вистинската институција на точната адреса, улица или објект; ист проблем од многу граѓани станува една пријава со сè поголем приоритет; обрасците на МВР се добиваат веднаш, а на личните барања одговара службеник.
 
 ## 3. Податоци / Data
-- OpenStreetMap (ODbL, via Overpass): municipalities, settlements, streets, house numbers. Landmarks: Nominatim, by name only.
-- Demo data only.
+- OpenStreetMap (ODbL, преку Overpass): општини, населени места, улици, куќни броеви. Објекти: Nominatim, само по име.
+- Само демо податоци.
 
 ## 4. Модели / Models (VEZILKA)
-- **qwen3-embedding-0.6b:** classifies and groups duplicates.
-- **gliner-ner:** locations, dates, durations.
-- **qwen4-5:** street, house number and landmark; classifies when embeddings are unsure.
-- **whisper:** speech to text.
-- **omnivoice:** Macedonian read-back (browser voice as fallback).
+- **qwen3-embedding-0.6b:** класификација и групирање дупликати.
+- **gliner-ner:** локации, датуми, траење.
+- **qwen4-5:** улица, куќен број и објект; класифицира при несигурност.
+- **whisper:** говор во текст.
+- **omnivoice:** читање на текстот на македонски (резерва: гласот на прелистувачот).
 
 ## 5. Како е направено / How it is built
-FastAPI, httpx, SQLite and Leaflet, in Docker on RepoRun. Per message: classify; locate (text, then map pin, then account address); route by municipality; merge with an open incident when meaning, distance and time match. Priority is the number of distinct citizens.
+FastAPI, httpx, SQLite и Leaflet, во Docker на RepoRun. За секоја порака: класификација; локација (текст, па пин на мапата, па адресата од сметката); насочување според општината; спојување со отворена пријава кога се совпаѓаат значењето, растојанието и времето. Приоритетот е бројот на различни граѓани.
 
-Citizens write or speak and follow answers (or choose not to); a voice account reads the text back. Institutions sort, filter by municipality and see only their own scope.
+Граѓаните пишуваат или зборуваат и ги следат одговорите; говорната сметка го чита текстот. Институциите подредуваат, филтрираат по општина и го гледаат само својот делокруг.
 
 ## 6. Линк до решението / Link to the solution
-- **Апликација или сервис / App or service:** https://team29--ajhak.reporun.finki.net.mk/ (citizens) · https://team29--ajhak.reporun.finki.net.mk/institucija (institutions)
-- **Како да се проба / How to try it:** pick a demo account in the top menu (no password).
-  1. As „Ана Петровска“, send „Дупка кај студентскиот дом Гоце Делчев“ or „Нема вода на Партизанска 23“.
-  2. In „Прозорец за институции“ pick „Општина Карпош“ or „ЈП Водовод и канализација – Скопје“.
-  3. „Стојан Митревски“ is the voice account: press the microphone and speak.
+- **Апликација или сервис / App or service:** https://team29--ajhak.reporun.finki.net.mk/ (граѓани) · https://team29--ajhak.reporun.finki.net.mk/institucija (институции)
+- **Како да се проба / How to try it:** изберете демо сметка во менито горе (без лозинка).
+  1. Како „Ана Петровска“ испратете „Дупка кај студентскиот дом Гоце Делчев“ или „Нема вода на Партизанска 23“.
+  2. Во „Прозорец за институции“ изберете „Општина Карпош“ или „ЈП Водовод и канализација – Скопје“.
+  3. „Стојан Митревски“ е говорната сметка: притиснете го микрофонот и зборувајте.
 - **Код (опционално) / Code (optional):** https://github.com/duckpop/Hackaton_repo
 
 ## 7. Што следува во недела / Next steps for Sunday
-eID at sign-up, SMS notifications, OCR check of attached documents, Qwen Guard for police-report severity, and multilingual support.
+Најава со eID, известувања преку SMS, OCR проверка на прикачените документи, Qwen Guard за сериозноста на полициските пријави и поддршка за повеќе јазици.

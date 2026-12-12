@@ -156,6 +156,7 @@ class Submission(BaseModel):
     lat: float | None = None
     lon: float | None = None
     location_source: str | None = None
+    hidden: bool = False
 
 
 @app.post("/api/submit")
@@ -163,7 +164,7 @@ def submit(body: Submission, request: Request):
     c = citizen(request)
     src = body.location_source if body.location_source in ("pin", "browser") else "pin"
     try:
-        return pipeline.submit(c["id"], body.text, body.lat, body.lon, src)
+        return pipeline.submit(c["id"], body.text, body.lat, body.lon, src, hidden=body.hidden)
     except pipeline.SubmitError as e:
         raise HTTPException(422, str(e)) from e
 
@@ -173,7 +174,7 @@ def my_items(request: Request):
     c = citizen(request)
     out = []
     for it in db.q("SELECT i.*, s.text AS text FROM items i JOIN submissions s ON s.id=i.submission_id "
-                   "WHERE i.citizen_id=? ORDER BY i.id DESC", (c["id"],)):
+                   "WHERE i.citizen_id=? AND i.hidden=0 ORDER BY i.id DESC", (c["id"],)):
         intent = INTENT_BY_ID[it["intent"]]
         status = it["status"]
         incident = None
@@ -230,7 +231,10 @@ def _visible_incidents(inst: dict) -> list[dict]:
     if inst["kind"] in ("water", "electricity"):
         return db.q("SELECT * FROM incidents WHERE category=?", (inst["kind"],))
     if inst["kind"] == "municipality":
-        return db.q("SELECT * FROM incidents WHERE municipality=?", (inst["municipality"],))
+        # МВР cases (domestic violence) are never shown to the municipality.
+        return db.q("SELECT * FROM incidents WHERE municipality=? AND category!='mvr'", (inst["municipality"],))
+    if inst["kind"] == "mvr":
+        return db.q("SELECT * FROM incidents WHERE institution_id='mvr'")
     return []
 
 
@@ -244,7 +248,7 @@ def inst_incidents(request: Request):
     out = []
     for inc in _visible_incidents(inst):
         act = _can_act(inst, inc)
-        reports = db.q("SELECT i.id, i.citizen_id, i.created_at, i.submission_id, i.summary, s.text FROM items i "
+        reports = db.q("SELECT i.id, i.citizen_id, i.created_at, i.submission_id, i.summary, i.hidden, s.text FROM items i "
                        "JOIN submissions s ON s.id=i.submission_id WHERE i.incident_id=? ORDER BY i.id", (inc["id"],))
         out.append({
             "id": inc["id"], "title": inc["title"], "type": INTENT_BY_ID[inc["intent"]]["title"],
@@ -256,7 +260,9 @@ def inst_incidents(request: Request):
             # Reporter names only for the institution responsible for the issue.
             "reports": [{"text": _text_for_institution(r["submission_id"], r["text"], r["summary"]), "at": r["created_at"],
                          "by": CITIZEN_BY_ID[r["citizen_id"]]["name"] if act else "Скриено",
-                         "phone": CITIZEN_BY_ID[r["citizen_id"]]["phone"] if act else None} for r in reports],
+                         "phone": CITIZEN_BY_ID[r["citizen_id"]]["phone"] if act else None,
+                         "hidden": bool(r["hidden"])} for r in reports],
+            "sensitive": bool(INTENT_BY_ID[inc["intent"]].get("sensitive")),
             "timeline": _timeline(None, inc["id"], "/api/inst/files"),
         })
     order = {"received": 0, "in_progress": 1, "resolved": 2}

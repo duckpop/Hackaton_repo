@@ -81,6 +81,14 @@ INTENTS = [
          "Дива депонија покрај реката", "Паднато дрво го блокира патот", "Оштетен тротоар",
          "Скршени клупи и лулашки во паркот", "dupka na patot kaj skolata",
      ]},
+    # Sensitive: goes only to МВР, is never grouped with other reports, and is always urgent.
+    {"id": "issue_domestic_violence", "kind": "issue", "category": "mvr", "severity": 3, "sensitive": True,
+     "title": "Семејно насилство",
+     "examples": [
+         "Сопругот ме тепа", "Мојот партнер ме малтретира и ми се заканува", "Слушам како соседот ја тепа жената",
+         "Семејно насилство во станот до мене", "Таткото ги удира децата", "Се плашам од мојот маж, ме удира",
+         "Насилство во семејството", "Мајка ми ја малтретира баба ми",
+     ]},
     {"id": "doc_water_connection", "kind": "document", "category": "water", "mode": "personal",
      "title": "Барање за приклучок на водовод и канализација",
      "examples": [

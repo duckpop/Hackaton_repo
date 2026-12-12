@@ -166,6 +166,9 @@ LEVELS = [(10, "critical", "Критично"), (5, "high", "Високо"), (2,
 def priority(incident: dict, at: datetime | None = None) -> dict:
     at = at or datetime.now(timezone.utc)
     n = db.one("SELECT COUNT(DISTINCT citizen_id) n FROM items WHERE incident_id=?", (incident["id"],))["n"]
+    if INTENT_BY_ID[incident["intent"]].get("sensitive"):
+        return {"score": 100, "level": "critical", "label": "Итно", "reports": n,
+                "why": "Чувствителна пријава (семејно насилство): секогаш итно, не се спојува со други пријави"}
     level, label = next((lv, lb) for th, lv, lb in LEVELS if n >= th)
     age = _hours_since(incident["last_report_at"], at)
     if age < 1:
@@ -186,7 +189,7 @@ class SubmitError(Exception):
 
 
 def submit(citizen_id: str, text: str, lat: float | None, lon: float | None, source: str | None,
-           created_at: datetime | None = None, forced: list[dict] | None = None) -> dict:
+           created_at: datetime | None = None, forced: list[dict] | None = None, hidden: bool = False) -> dict:
     citizen = CITIZEN_BY_ID[citizen_id]
     at = created_at or datetime.now(timezone.utc)
     ts = at.isoformat(timespec="seconds")
@@ -232,6 +235,9 @@ def submit(citizen_id: str, text: str, lat: float | None, lon: float | None, sou
     if not items:
         return {"items": [], "method": method, "entities": entities,
                 "message": "Не препознавме проблем или барање за документ. Опишете што се случило или што ви треба."}
+    if hidden and any(INTENT_BY_ID[i["intent"]]["kind"] == "document" for i in items):
+        raise SubmitError("Скриената пријава е за проблеми без одговор. За документ испратете обично барање, "
+                          "бидејќи одговорот стигнува во вашата листа.")
 
     sub_id = db.ex("INSERT INTO submissions(citizen_id,text,lat,lon,location_source,municipality,entities,method,created_at)"
                    " VALUES(?,?,?,?,?,?,?,?,?)",
@@ -246,7 +252,9 @@ def submit(citizen_id: str, text: str, lat: float | None, lon: float | None, sou
         incident_id, grouping = None, None
         if kind == "issue":
             status = "received"
-            incident_id, grouping = find_incident(intent["id"], lat, lon, vec, at, precise=precise)
+            # Sensitive reports are never merged: each case stands on its own.
+            incident_id, grouping = (None, None) if intent.get("sensitive") else \
+                find_incident(intent["id"], lat, lon, vec, at, precise=precise)
             if incident_id:
                 db.ex("UPDATE incidents SET last_report_at=?, updated_at=? WHERE id=?", (ts, ts, incident_id))
             else:
@@ -261,12 +269,16 @@ def submit(citizen_id: str, text: str, lat: float | None, lon: float | None, sou
             status = "sent"
         item_id = db.ex(
             "INSERT INTO items(submission_id,citizen_id,intent,kind,category,mode,institution_id,municipality,lat,lon,"
-            "summary,embedding,incident_id,status,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            "summary,embedding,incident_id,status,created_at,updated_at,hidden) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
             (sub_id, citizen_id, intent["id"], kind, category, intent.get("mode"), inst,
              municipality, lat, lon, it["summary"],
-             db.dumps(vec) if vec else None, incident_id, status, ts, ts))
+             db.dumps(vec) if vec else None, incident_id, status, ts, ts, 1 if hidden else 0))
         results.append({"item_id": item_id, "intent": intent["id"], "grouped_with_existing": bool(grouping),
                         "grouping": grouping})
+    if hidden:  # tell the citizen only that it was sent: nothing about it is kept on their side
+        return {"hidden": True, "items": [{"item_id": r["item_id"]} for r in results], "method": method,
+                "sensitive": any(INTENT_BY_ID[r["intent"]].get("sensitive") for r in results)}
     return {"submission_id": sub_id, "items": results, "method": method, "entities": entities,
+            "sensitive": any(INTENT_BY_ID[r["intent"]].get("sensitive") for r in results),
             "municipality": municipality, "municipality_name": geo.MUNICIPALITIES[municipality]["name"],
             "location_source": loc_source, "street": street, "lat": lat, "lon": lon}

@@ -31,6 +31,8 @@ SEED = [
      [("issue_municipality", "Дупка на патот кај Ректоратот")]),
     (1500, "c5", "Уличните светла не работат на целата улица во Кисела Вода.", 41.9768, 21.4410,
      [("issue_municipality", "Не работи уличното осветлување")]),
+    (45, "c8", "Слушам викање и удирање од станот до мене, се плашам дека мажот ја тепа жената.", 42.0058, 21.4418,
+     [("issue_domestic_violence", "Можно семејно насилство во соседен стан")], True),
     (60, "c4", "Сакам да видам кои лични податоци ги чува општината за мене.", None, None,
      [("doc_municipality_personal_data", "Пристап до лични податоци")]),
     (35, "c1", "Купив стан и сакам сметката за струја да гласи на мое име.", None, None,
@@ -45,9 +47,9 @@ def run():
         return
     log.info("seeding demo data")
     now = datetime.now(timezone.utc)
-    for minutes, cid, text, lat, lon, intents in SEED:
+    for minutes, cid, text, lat, lon, intents, *hidden in SEED:
         pipeline.submit(cid, text, lat, lon, "pin", created_at=now - timedelta(minutes=minutes),
-                        forced=[{"intent": i, "summary": s} for i, s in intents])
+                        forced=[{"intent": i, "summary": s} for i, s in intents], hidden=bool(hidden))
     # The water utility has already picked up the Partizanska outage.
     inc = db.one("SELECT id FROM incidents WHERE intent='issue_water'")
     if inc:

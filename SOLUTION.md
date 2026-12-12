@@ -37,6 +37,8 @@ FastAPI + SQLite, plain HTML/JS with Leaflet, one Docker Compose service on Repo
   - Reporter names are hidden from institutions that are not responsible.
   - When one message covers several institutions, each sees only its own part.
 
+**Hidden reports:** a checkbox sends a report that expects no reply and never appears in the citizen's own list, for cases like domestic violence or "just letting you know". Domestic violence goes only to МВР: it is always urgent, never merged with other reports, and never shown to the municipality. The app shows 112 and 192.
+
 **Trustworthy AI:**
 - A person answers every personal request.
 - Locations are stored rounded to about 100 m.

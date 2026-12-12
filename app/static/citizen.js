@@ -15,6 +15,7 @@ function showPin() {
   $("pininfo").textContent = `Пин: ${p.lat.toFixed(4)}, ${p.lng.toFixed(4)}${pinSource === "browser" ? " (од уредот, може да се помести)" : ""}`;
 }
 map.on("click", (e) => setPin(e.latlng, "pin"));
+$("hidden").onchange = (e) => { if (e.target.checked) $("emergency").hidden = false; };
 $("clearpin").onclick = () => { if (pin) { map.removeLayer(pin); pin = null; } $("pininfo").textContent = "Кликнете на мапата за да означите каде е проблемот."; };
 $("locate").onclick = () => {
   if (!navigator.geolocation) return ($("error").textContent = "Уредот не дава локација.");
@@ -44,11 +45,18 @@ $("send").onclick = async () => {
   if (text.length < 3) return ($("error").textContent = "Напишете го проблемот или барањето.");
   $("send").disabled = true; $("send").textContent = "Се анализира…";
   try {
-    const body = { text };
+    const body = { text, hidden: $("hidden").checked };
     if (pin) { const p = pin.getLatLng(); Object.assign(body, { lat: p.lat, lon: p.lng, location_source: pinSource }); }
     const r = await api("/api/submit", { method: "POST", body: JSON.stringify(body) });
+    if (r.hidden) {
+      $("text").value = ""; $("hidden").checked = false; $("emergency").hidden = !r.sensitive;
+      $("result").innerHTML = `<div class="entry">Пријавата е испратена до надлежната институција. Не се чува во вашата листа и нема да добиете одговор.</div>`;
+      setTimeout(() => { $("result").innerHTML = ""; }, 15000);
+      return;
+    }
     await loadItems();
     renderResult(r);
+    if (r.sensitive) $("emergency").hidden = false;
     if (r.lat && r.items.length) { placed && map.removeLayer(placed); placed = L.circleMarker([r.lat, r.lon], { radius: 9, color: "#b3261e" }).addTo(map).bindTooltip("Тука е заведено").openTooltip(); }
     if (r.items.length) $("text").value = "";
   } catch (e) { $("error").textContent = e.message; }

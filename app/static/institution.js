@@ -9,7 +9,7 @@ const SCOPE = {
   water: "Ги гледате проблемите со вода во сите општини и барањата испратени до вас.",
   electricity: "Ги гледате проблемите со струја низ целиот град и барањата испратени до вас.",
   municipality: "Ги гледате сите проблеми во вашата општина (за вода и струја само преглед) и барањата испратени до вас.",
-  mvr: "МВР во пилотот нема сандаче: граѓаните веднаш добиваат образец и упатство.",
+  mvr: "Ги гледате пријавите за семејно насилство (секогаш итни, видливи само за МВР). Барањата за документи се одговараат веднаш со образец.",
 };
 
 async function init() {
@@ -69,7 +69,7 @@ const scrollToOpen = () => setTimeout(() => document.querySelector(".entry.open"
 function render() {
   $("tab-issues").classList.toggle("active", tab === "issues");
   $("tab-requests").classList.toggle("active", tab === "requests");
-  if (me.kind === "mvr") return renderMvr();
+  if (me.kind === "mvr" && tab === "requests") return renderMvr();
   $("panel").innerHTML = tab === "issues" ? renderIssues() : renderRequests();
 }
 
@@ -82,8 +82,9 @@ function renderIssues() {
         <div class="meta muted">${esc(i.type)} · ${esc(i.municipality)} · ${i.priority.reports} ${i.priority.reports === 1 ? "граѓанин" : "граѓани"} · ${when(i.last_report_at)}</div></div>
         <div class="row">${resolved ? "" : `<span class="prio ${i.priority.level}" title="${esc(i.priority.why)}">${esc(i.priority.label)} · ×${i.priority.reports}</span>`}<span class="pill ${i.status}">${esc(i.status_label)}</span></div></div>
       ${i.can_act ? "" : `<div class="meta"><span class="chip">Само преглед · надлежно: ${esc(i.responsible)}</span></div>`}
+      ${i.reports.some((r) => r.hidden) ? `<div class="meta"><span class="chip">🔒 ${i.reports.every((r) => r.hidden) ? "Скриена пријава" : "Вклучува скриени пријави"} · граѓанинот не очекува одговор, не го контактирајте преку апликацијата</span></div>` : ""}
       ${open ? `<div class="meta muted">${esc(i.priority.why)}</div>
-        ${(showAll.has(i.id) ? i.reports : i.reports.slice(0, 1)).map((r) => `<p class="quote">${esc(r.text)}<br><span class="muted">${esc(r.by)}${r.phone ? " · " + esc(r.phone) : ""} · ${when(r.at)}</span></p>`).join("")}
+        ${(showAll.has(i.id) ? i.reports : i.reports.slice(0, 1)).map((r) => `<p class="quote">${esc(r.text)}<br><span class="muted">${r.hidden ? "🔒 " : ""}${esc(r.by)}${r.phone ? " · " + esc(r.phone) : ""} · ${when(r.at)}</span></p>`).join("")}
         ${i.reports.length > 1 ? `<button class="small" style="margin-top:6px" onclick="event.stopPropagation(); toggleReports(${i.id})">${showAll.has(i.id) ? "Скриј ги другите пријави" : `+ уште ${i.reports.length - 1} пријави за истиот проблем`}</button>` : ""}
         ${timelineHtml(i.timeline)}
         ${i.can_act ? `<div class="actions" onclick="event.stopPropagation()">

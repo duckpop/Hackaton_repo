@@ -1,0 +1,42 @@
+<!DOCTYPE html>
+<html lang="mk">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Шалтер · Институции</title>
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+<link rel="stylesheet" href="/static/app.css">
+</head>
+<body>
+<header class="top">
+  <div class="brand"><span class="dot"></span>Шалтер<small>прозорец за институции</small></div>
+  <div class="spacer"></div>
+  <label for="account">Демо најава:</label>
+  <select id="account"></select>
+  <a class="muted" href="/">Прозорец за граѓани →</a>
+</header>
+<main class="layout">
+  <section>
+    <div id="map" class="map tall"></div>
+    <div class="legend"><span><i style="background:var(--crit)"></i>Критично</span><span><i style="background:var(--high)"></i>Високо</span>
+      <span><i style="background:var(--med)"></i>Средно</span><span><i style="background:var(--low)"></i>Ниско</span>
+      <span><i style="background:#fff;border:2px solid var(--low)"></i>Само преглед</span><span><i style="background:var(--ok)"></i>Решено</span></div>
+  </section>
+  <section>
+    <div class="card">
+      <div class="row" style="justify-content:space-between">
+        <div class="tabs"><button id="tab-issues" class="active">Проблеми <span id="n-issues"></span></button>
+          <button id="tab-requests">Барања за документи <span id="n-requests"></span></button></div>
+        <span id="refreshed" class="muted"></span>
+      </div>
+      <div id="scope" class="muted" style="margin-bottom:10px"></div>
+      <div id="panel" class="list"></div>
+    </div>
+  </section>
+</main>
+<p class="footer-note">Прототип за AJ HACK 2026 · демо податоци · без поврзување со вистински системи на институциите</p>
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<script src="/static/common.js"></script>
+<script src="/static/institution.js"></script>
+</body>
+</html>

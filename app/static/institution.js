@@ -1,0 +1,137 @@
+const $ = (id) => document.getElementById(id);
+const map = baseMap("map", 12);
+const markers = L.layerGroup().addTo(map);
+let geo = null, area = null, me = null, tab = "issues", openId = null, incidents = [], requests = [];
+const COLORS = { critical: "#b3261e", high: "#d1491f", medium: "#c98a00", low: "#6b7280" };
+const SCOPE = {
+  water: "Ги гледате проблемите со вода во сите општини и барањата испратени до вас.",
+  electricity: "Ги гледате проблемите со струја низ целиот град и барањата испратени до вас.",
+  municipality: "Ги гледате сите проблеми во вашата општина (за вода и струја само преглед) и барањата испратени до вас.",
+  mvr: "МВР во пилотот нема сандаче: граѓаните веднаш добиваат образец и упатство.",
+};
+
+async function init() {
+  const [acc, who, g] = await Promise.all([api("/api/demo/accounts"), api("/api/me"), api("/api/geo/municipalities")]);
+  geo = g;
+  $("account").innerHTML = `<option value="">— изберете институција —</option>` +
+    acc.institutions.map((i) => `<option value="${i.id}">${esc(i.name)}</option>`).join("");
+  if (who.role === "institution") { me = who; $("account").value = who.id; }
+  else { const first = acc.institutions[0]; me = await api("/api/login", { method: "POST", body: JSON.stringify({ role: "institution", id: first.id }) }); $("account").value = first.id; }
+  onAccount();
+}
+$("account").onchange = async (e) => {
+  if (!e.target.value) return;
+  me = await api("/api/login", { method: "POST", body: JSON.stringify({ role: "institution", id: e.target.value }) });
+  openId = null; onAccount();
+};
+function onAccount() {
+  $("scope").textContent = SCOPE[me.kind] || "";
+  if (area) map.removeLayer(area);
+  const feats = me.kind === "municipality" ? geo.features.filter((f) => "mun-" + f.properties.id === me.id) : geo.features;
+  area = L.geoJSON({ type: "FeatureCollection", features: feats }, { style: { color: "#1d2433", weight: me.kind === "municipality" ? 2 : 1, fillOpacity: 0.04 } }).addTo(map);
+  map.fitBounds(area.getBounds(), { padding: [10, 10] });
+  load();
+}
+$("tab-issues").onclick = () => { tab = "issues"; openId = null; render(); };
+$("tab-requests").onclick = () => { tab = "requests"; openId = null; render(); };
+
+async function load() {
+  try { [incidents, requests] = await Promise.all([api("/api/inst/incidents"), api("/api/inst/requests")]); }
+  catch (e) { return; }
+  $("refreshed").textContent = "освежено " + new Date().toLocaleTimeString("mk-MK", { hour: "2-digit", minute: "2-digit" });
+  const activeIssues = incidents.filter((i) => i.can_act && i.status !== "resolved").length;
+  const openReq = requests.filter((r) => ["sent", "in_review"].includes(r.status)).length;
+  $("n-issues").textContent = activeIssues ? `(${activeIssues})` : "";
+  $("n-requests").textContent = openReq ? `(${openReq})` : "";
+  drawMarkers();
+  if (!document.activeElement || !["TEXTAREA", "INPUT"].includes(document.activeElement.tagName)) render();
+}
+
+function drawMarkers() {
+  markers.clearLayers();
+  incidents.forEach((i) => {
+    const resolved = i.status === "resolved", c = resolved ? "#1e7a4c" : COLORS[i.priority.level];
+    L.circleMarker([i.lat, i.lon], { radius: 7 + Math.min(i.priority.reports, 6) * 1.5, color: c, weight: 2,
+      fillColor: i.can_act ? c : "#fff", fillOpacity: i.can_act ? 0.75 : 0.9 })
+      .bindTooltip(`${esc(i.title)} · ${esc(i.priority.label)}`).on("click", () => { tab = "issues"; openId = i.id; render(); scrollToOpen(); })
+      .addTo(markers);
+  });
+}
+const scrollToOpen = () => setTimeout(() => document.querySelector(".entry.open")?.scrollIntoView({ behavior: "smooth", block: "center" }), 30);
+
+function render() {
+  $("tab-issues").classList.toggle("active", tab === "issues");
+  $("tab-requests").classList.toggle("active", tab === "requests");
+  if (me.kind === "mvr") return renderMvr();
+  $("panel").innerHTML = tab === "issues" ? renderIssues() : renderRequests();
+}
+
+function renderIssues() {
+  if (!incidents.length) return `<div class="empty">Нема пријавени проблеми.</div>`;
+  return incidents.map((i) => {
+    const open = openId === i.id, resolved = i.status === "resolved";
+    return `<div class="entry clickable ${open ? "open" : ""} ${i.can_act ? "" : "viewonly"}" onclick="toggle(event, ${i.id})">
+      <div class="head"><div><h3>${esc(i.title)}</h3>
+        <div class="meta muted">${esc(i.type)} · ${esc(i.municipality)} · ${i.priority.reports} ${i.priority.reports === 1 ? "граѓанин" : "граѓани"} · ${when(i.last_report_at)}</div></div>
+        <div class="row">${resolved ? "" : `<span class="prio ${i.priority.level}">${esc(i.priority.label)}</span>`}<span class="pill ${i.status}">${esc(i.status_label)}</span></div></div>
+      ${i.can_act ? "" : `<div class="meta"><span class="chip">Само преглед · надлежно: ${esc(i.responsible)}</span></div>`}
+      ${open ? `<div class="meta muted">Приоритет ${i.priority.score}: ${esc(i.priority.why)}</div>
+        ${i.reports.map((r) => `<p class="quote">${esc(r.text)}<br><span class="muted">${esc(r.by)} · ${when(r.at)}</span></p>`).join("")}
+        ${timelineHtml(i.timeline)}
+        ${i.can_act ? `<div class="actions" onclick="event.stopPropagation()">
+          <textarea id="msg-${i.id}" placeholder="Порака до сите граѓани што го пријавиле (по избор)"></textarea>
+          <div class="row end">
+            ${i.status !== "in_progress" ? `<button class="small" onclick="setIssue(${i.id}, 'in_progress')">Во тек</button>` : ""}
+            ${i.status !== "resolved" ? `<button class="small primary" onclick="setIssue(${i.id}, 'resolved')">Означи како решено</button>` : `<button class="small" onclick="setIssue(${i.id}, 'received')">Отвори повторно</button>`}
+          </div></div>` : ""}` : ""}
+    </div>`;
+  }).join("");
+}
+
+function renderRequests() {
+  if (!requests.length) return `<div class="empty">Нема барања за документи.</div>`;
+  return requests.map((r) => {
+    const open = openId === "r" + r.id, closed = ["done", "rejected"].includes(r.status);
+    return `<div class="entry clickable ${open ? "open" : ""}" onclick="toggle(event, 'r${r.id}')">
+      <div class="head"><div><h3>${esc(r.title)}</h3>
+        <div class="meta muted">${esc(r.citizen)} · жител на ${esc(r.citizen_municipality)} · ${when(r.created_at)}</div></div>
+        <span class="pill ${r.status}">${esc(r.status_label)}</span></div>
+      ${open ? `<p class="quote">${esc(r.text)}</p>${timelineHtml(r.timeline)}
+        ${closed ? "" : `<div class="actions" onclick="event.stopPropagation()">
+          <textarea id="rmsg-${r.id}" placeholder="Порака до граѓанинот"></textarea>
+          <div class="row"><input type="file" id="rfile-${r.id}"></div>
+          <div class="row end">
+            ${r.status === "sent" ? `<button class="small" onclick="setReq(${r.id}, 'in_review')">Во обработка</button>` : ""}
+            <button class="small" onclick="setReq(${r.id}, 'needs_info')">Побарај информации</button>
+            <button class="small" onclick="setReq(${r.id}, 'rejected')">Одбиј</button>
+            <button class="small primary" onclick="setReq(${r.id}, 'done')">Прикачи и заврши</button>
+          </div></div>`}` : ""}
+    </div>`;
+  }).join("");
+}
+
+async function renderMvr() {
+  const cat = await api("/api/catalogue");
+  $("panel").innerHTML = `<div class="entry">Барањата до МВР се одговараат веднаш со образец и упатство, без чекање во сандаче.</div>` +
+    cat.filter((c) => c.category === "МВР").map((c) => `<div class="entry"><div class="head"><h3>${esc(c.title)}</h3>
+      <a href="/api/templates/${c.id}" target="_blank">Отвори образец →</a></div></div>`).join("");
+}
+
+function toggle(ev, id) {
+  if (ev.target.closest("a, button, textarea, input")) return;
+  openId = openId === id ? null : id; render();
+  if (openId !== null && typeof id === "number") { const i = incidents.find((x) => x.id === id); if (i) map.setView([i.lat, i.lon], Math.max(map.getZoom(), 14)); }
+}
+async function setIssue(id, status) {
+  try { await api(`/api/inst/incidents/${id}/status`, { method: "POST", body: JSON.stringify({ status, text: $(`msg-${id}`)?.value || null }) }); await load(); render(); }
+  catch (e) { alert(e.message); }
+}
+async function setReq(id, status) {
+  const fd = new FormData();
+  fd.append("status", status); fd.append("text", $(`rmsg-${id}`).value);
+  const f = $(`rfile-${id}`).files[0]; if (f) fd.append("file", f);
+  try { await api(`/api/inst/requests/${id}/status`, { method: "POST", body: fd }); await load(); render(); }
+  catch (e) { alert(e.message); }
+}
+init();
+setInterval(load, 8000);

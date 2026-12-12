@@ -1,0 +1,12 @@
+services:
+  app:
+    build: ./app
+    cpus: 1.0
+    mem_limit: 512m
+    environment:
+      VEZILKA_BASE_URL: ${VEZILKA_BASE_URL}
+      VEZILKA_API_KEY: ${VEZILKA_API_KEY}
+      SESSION_SECRET: ${SESSION_SECRET:-}
+      DATA_DIR: /data
+    volumes:
+      - ./.stack-data:/data

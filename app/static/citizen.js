@@ -1,0 +1,97 @@
+const $ = (id) => document.getElementById(id);
+const map = baseMap("map", 12);
+let pin = null, pinSource = null;
+
+fetch("/api/geo/municipalities").then((r) => r.json()).then((g) =>
+  L.geoJSON(g, { style: { color: "#5b6475", weight: 1, fillOpacity: 0.03 } }).addTo(map));
+
+function setPin(latlng, source) {
+  if (pin) pin.setLatLng(latlng); else pin = L.marker(latlng, { draggable: true }).addTo(map);
+  pin.off("dragend").on("dragend", () => { pinSource = "pin"; showPin(); });
+  pinSource = source; showPin();
+}
+function showPin() {
+  const p = pin.getLatLng();
+  $("pininfo").textContent = `Пин: ${p.lat.toFixed(4)}, ${p.lng.toFixed(4)}${pinSource === "browser" ? " (од уредот, може да се помести)" : ""}`;
+}
+map.on("click", (e) => setPin(e.latlng, "pin"));
+$("clearpin").onclick = () => { if (pin) { map.removeLayer(pin); pin = null; } $("pininfo").textContent = "Кликнете на мапата за да означите каде е проблемот."; };
+$("locate").onclick = () => {
+  if (!navigator.geolocation) return ($("error").textContent = "Уредот не дава локација.");
+  navigator.geolocation.getCurrentPosition(
+    (p) => { const ll = [p.coords.latitude, p.coords.longitude]; setPin(ll, "browser"); map.setView(ll, 15); },
+    () => ($("error").textContent = "Локацијата не е дозволена. Поставете пин рачно."),
+    { enableHighAccuracy: true, timeout: 10000 });
+};
+
+async function loadAccounts() {
+  const [acc, me] = await Promise.all([api("/api/demo/accounts"), api("/api/me")]);
+  $("account").innerHTML = `<option value="">— изберете граѓанин —</option>` +
+    acc.citizens.map((c) => `<option value="${c.id}">${esc(c.name)} · ${esc(c.municipality)}</option>`).join("");
+  if (me.role === "citizen") $("account").value = me.id;
+  else if (acc.citizens.length) { await api("/api/login", { method: "POST", body: JSON.stringify({ role: "citizen", id: acc.citizens[0].id }) }); $("account").value = acc.citizens[0].id; }
+  loadItems();
+}
+$("account").onchange = async (e) => {
+  if (!e.target.value) return;
+  await api("/api/login", { method: "POST", body: JSON.stringify({ role: "citizen", id: e.target.value }) });
+  $("result").innerHTML = ""; loadItems();
+};
+
+$("send").onclick = async () => {
+  const text = $("text").value.trim();
+  $("error").textContent = "";
+  if (text.length < 3) return ($("error").textContent = "Напишете го проблемот или барањето.");
+  $("send").disabled = true; $("send").textContent = "Се анализира…";
+  try {
+    const body = { text };
+    if (pin) { const p = pin.getLatLng(); Object.assign(body, { lat: p.lat, lon: p.lng, location_source: pinSource }); }
+    const r = await api("/api/submit", { method: "POST", body: JSON.stringify(body) });
+    await loadItems();
+    renderResult(r);
+    if (r.items.length) $("text").value = "";
+  } catch (e) { $("error").textContent = e.message; }
+  finally { $("send").disabled = false; $("send").textContent = "Испрати"; }
+};
+
+let lastItems = [];
+function renderResult(r) {
+  if (!r.items.length) { $("result").innerHTML = `<div class="entry">${esc(r.message)}</div>`; return; }
+  const byId = Object.fromEntries(lastItems.map((i) => [i.id, i]));
+  const loc = r.location_source === "text" ? "од текстот" : r.location_source ? "од пинот" : null;
+  $("result").innerHTML = `<div class="muted" style="margin-bottom:6px">Разбравме ${r.items.length === 1 ? "едно нешто" : r.items.length + " работи"}
+    ${loc && r.municipality ? ` · локација ${loc}` : ""} · <span class="chip">${esc(r.method)}</span></div>
+    <div class="list">${r.items.map((x) => { const it = byId[x.item_id]; if (!it) return "";
+      return `<div class="entry"><div class="head"><h3>${esc(it.title)}</h3><span class="pill ${it.status}">${esc(it.status_label)}</span></div>
+      <div class="meta muted">→ ${esc(it.institution)}${it.municipality ? " · " + esc(it.municipality) : ""}</div>
+      ${x.grouped_with_existing ? `<div class="meta muted">Споено со постоечка пријава (${it.incident.reports} граѓани го пријавиле истиот проблем)</div>` : ""}
+      ${it.template_url ? `<div class="meta"><a href="${it.template_url}" target="_blank">Отвори образец и упатство →</a></div>` : ""}</div>`; }).join("")}</div>`;
+}
+
+async function loadItems() {
+  try { lastItems = await api("/api/my/items"); } catch (e) { return; }
+  $("refreshed").textContent = "освежено " + new Date().toLocaleTimeString("mk-MK", { hour: "2-digit", minute: "2-digit" });
+  if (!lastItems.length) { $("items").innerHTML = `<div class="empty">Сè уште немате пријави или барања.</div>`; return; }
+  const open = new Set([...document.querySelectorAll("#items textarea")].filter((t) => t.value).map((t) => t.dataset.id));
+  if (open.size) return; // do not wipe a reply being typed
+  $("items").innerHTML = lastItems.map((it) => `
+    <div class="entry">
+      <div class="head"><div><h3>${esc(it.title)}</h3>
+        <div class="meta muted">${esc(it.institution)}${it.municipality ? " · " + esc(it.municipality) : ""} · ${when(it.created_at)}</div></div>
+        <span class="pill ${it.status}">${esc(it.status_label)}</span></div>
+      <p class="quote">${esc(it.text)}</p>
+      ${it.incident && it.incident.reports > 1 ? `<div class="meta muted">Уште ${it.incident.reports - 1} граѓани го пријавија истиот проблем.</div>` : ""}
+      ${it.template_url ? `<div class="meta"><a href="${it.template_url}" target="_blank">Отвори образец и упатство →</a></div>` : ""}
+      ${timelineHtml(it.timeline)}
+      ${it.status === "needs_info" ? `<div class="actions"><textarea data-id="${it.id}" placeholder="Вашиот одговор до институцијата"></textarea>
+        <div class="row end"><button class="primary small" onclick="sendReply(${it.id})">Одговори</button></div></div>` : ""}
+    </div>`).join("");
+}
+async function sendReply(id) {
+  const ta = document.querySelector(`#items textarea[data-id="${id}"]`);
+  if (!ta.value.trim()) return;
+  try { await api(`/api/my/items/${id}/reply`, { method: "POST", body: JSON.stringify({ text: ta.value }) }); ta.value = ""; loadItems(); }
+  catch (e) { alert(e.message); }
+}
+loadAccounts();
+setInterval(loadItems, 8000);

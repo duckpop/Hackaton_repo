@@ -1,0 +1,54 @@
+# Шалтер: one front door for citizen issues and document requests
+
+## 1. Idea
+Citizens today must know which institution handles what, and apply on each portal one by one. Шалтер is one text box: the citizen writes the problem or request in their own words (Macedonian, Cyrillic or Latin), and the system works out what it is, where it is, and which institution is responsible, then routes it and tracks the answer.
+
+## 2. Goal
+A working pilot for Skopje's 10 municipalities with 4 institutions (water utility, electricity distributor, municipality, МВР):
+- **Issues** are routed to the responsible institution, duplicates are grouped into one incident, and each incident gets an explained priority.
+- **General documents** (МВР forms) are answered instantly.
+- **Personal documents** go to the institution's inbox, where an employee answers and uploads the document.
+
+## 3. Data
+- Municipality boundaries for the City of Skopje from OpenStreetMap (ODbL).
+- Demo citizens, institutions, reports and form templates written by the team. No real personal data is used.
+
+## 4. Models (VEZILKA LiteLLM gateway)
+- **gliner-ner:** extracts locations, streets, dates and durations.
+- **qwen4-5** (thinking off, about 1 s per message): chooses the request types; one message can contain several.
+- **qwen3-embedding-0.6b:** groups duplicate reports, and is the fallback classifier.
+
+## 5. How it is built
+FastAPI + SQLite, plain HTML/JS with Leaflet, one Docker Compose service on RepoRun. The pipeline per message:
+1. Find the entities (GLiNER).
+2. Classify the message (Qwen4).
+3. Find the location: map pin first, then a place named in the text.
+4. Look up the municipality from the point.
+5. Route to the responsible institution.
+6. For issues, merge with an open incident when meaning (embedding similarity ≥ 0.55), distance (≤ 1.5 km) and time (≤ 48 h) all match.
+7. Compute priority from the service's importance, the number of distinct reporters and how recent the reports are.
+
+**Two windows:**
+- **Citizen window (`/`):** write a message, see status and answers.
+- **Institution window (`/institucija`):** strict scopes.
+  - Water and electricity see only their own category.
+  - A municipality sees every issue inside its borders, but acts only on municipal ones.
+  - Personal requests are visible only to the institution they were sent to.
+  - Reporter names are hidden from institutions that are not responsible.
+  - When one message covers several institutions, each sees only its own part.
+
+**Trustworthy AI:**
+- A person answers every personal request.
+- Locations are stored rounded to about 100 m.
+- Each priority comes with an explanation, and every report shows which method classified it.
+
+## 6. Link
+<RepoRun link> · demo login: pick a citizen or an institution from the dropdown (no password).
+
+## 7. Next steps
+- Pre-filled forms.
+- Voice input (Moonshine, Macedonian).
+- OCR check of uploaded documents (dots.mOCR).
+- eID login.
+- Connectors to edokumenti.mk and the institutions' own systems.
+- More municipalities.

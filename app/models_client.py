@@ -1,0 +1,76 @@
+"""Calls to the VEZILKA LiteLLM gateway (OpenAI-compatible). Every call fails soft: it returns None
+and the pipeline falls back, so a slow or busy gateway never breaks a citizen's submission."""
+import json
+import logging
+import os
+import re
+
+import httpx
+
+log = logging.getLogger("models")
+
+BASE = os.environ.get("VEZILKA_BASE_URL", "").strip().strip('"').rstrip("/")
+KEY = os.environ.get("VEZILKA_API_KEY", "").strip().strip('"')
+EMBED_MODEL = os.environ.get("EMBED_MODEL", "qwen3-embedding-0.6b")
+NER_MODEL = os.environ.get("NER_MODEL", "gliner-ner")
+LLM_MODEL = os.environ.get("LLM_MODEL", "qwen4-5")
+
+_client = httpx.Client(timeout=httpx.Timeout(60.0, connect=10.0))
+
+
+def _post(path: str, body: dict, timeout: float) -> dict | None:
+    if not BASE or not KEY:
+        log.warning("model gateway not configured")
+        return None
+    try:
+        r = _client.post(f"{BASE}{path}", json=body, timeout=timeout,
+                         headers={"Authorization": f"Bearer {KEY}"})
+        r.raise_for_status()
+        return r.json()
+    except Exception as e:  # noqa: BLE001 - logged and handled by the caller's fallback
+        log.warning("model call %s %s failed: %s", path, body.get("model"), e)
+        return None
+
+
+def embed(texts: list[str]) -> list[list[float]] | None:
+    out = _post("/embeddings", {"model": EMBED_MODEL, "input": texts}, timeout=30)
+    if not out:
+        return None
+    return [d["embedding"] for d in sorted(out["data"], key=lambda d: d["index"])]
+
+
+NER_LABELS = ["location", "street", "neighbourhood", "municipality", "date", "duration", "document"]
+
+
+def entities(text: str) -> list[dict] | None:
+    out = _post("/chat/completions", {"model": NER_MODEL, "labels": NER_LABELS,
+                                      "messages": [{"role": "user", "content": text}]}, timeout=30)
+    if not out:
+        return None
+    try:
+        ents = json.loads(out["choices"][0]["message"]["content"])["entities"]
+        return [{"text": e["text"], "label": e["label"], "score": round(e["score"], 2)} for e in ents]
+    except Exception as e:  # noqa: BLE001
+        log.warning("bad NER reply: %s", e)
+        return None
+
+
+def chat_json(system: str, user: str, timeout: float = 45) -> dict | None:
+    """Qwen4 with thinking off (about 1 s per answer); returns the parsed JSON object or None."""
+    out = _post("/chat/completions", {
+        "model": LLM_MODEL, "max_tokens": 800, "temperature": 0,
+        "chat_template_kwargs": {"enable_thinking": False},
+        "messages": [{"role": "system", "content": system}, {"role": "user", "content": user}],
+    }, timeout=timeout)
+    if not out:
+        return None
+    content = out["choices"][0]["message"].get("content") or ""
+    m = re.search(r"\{.*\}", content, re.S)
+    if not m:
+        log.warning("LLM reply had no JSON: %r", content[:200])
+        return None
+    try:
+        return json.loads(m.group(0))
+    except json.JSONDecodeError:
+        log.warning("LLM reply JSON did not parse: %r", content[:200])
+        return None
